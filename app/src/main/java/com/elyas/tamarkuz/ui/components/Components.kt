@@ -38,6 +38,7 @@ import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Done
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
+import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Switch
@@ -110,7 +111,9 @@ fun AuroraBackground(modifier: Modifier = Modifier, content: @Composable () -> U
                     radius = size.width * 0.8f, center = Offset(size.width * 0.6f, size.height * 0.75f),
                 )
             }
-    ) { content() }
+    ) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onBackground) { content() }
+    }
 }
 
 private fun Color.luminance() = 0.299f * red + 0.587f * green + 0.114f * blue
@@ -126,8 +129,9 @@ fun GroupCard(modifier: Modifier = Modifier, content: @Composable ColumnScope.()
             .clip(shape)
             .background(MaterialTheme.colorScheme.surface)
             .border(1.dp, MaterialTheme.colorScheme.outlineVariant.copy(alpha = 0.5f), shape),
-        content = content,
-    )
+    ) {
+        CompositionLocalProvider(LocalContentColor provides MaterialTheme.colorScheme.onSurface) { content() }
+    }
 }
 
 /** A captioned group, as in iOS Settings. Use inside one lazy item: lazy items overlap multiple children. */
