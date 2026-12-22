@@ -19,6 +19,8 @@ data class SetupStatus(
     val accessibility: Boolean = false,
     val notifications: Boolean = false,
     val battery: Boolean = false,
+    /** Not part of setup: the optional ADB grant that lets the watchdog self-repair. */
+    val selfRepair: Boolean = false,
 ) {
     val allDone: Boolean get() = screeningRole && phone && accessibility && notifications && battery
     val doneCount: Int get() = listOf(screeningRole, phone, accessibility, notifications, battery).count { it }
@@ -41,6 +43,7 @@ object Permissions {
             granted(context, Manifest.permission.POST_NOTIFICATIONS),
         battery = context.getSystemService(PowerManager::class.java)
             ?.isIgnoringBatteryOptimizations(context.packageName) == true,
+        selfRepair = Watchdog.canSelfRepair(context),
     )
 
     fun screeningRoleIntent(context: Context): Intent? {

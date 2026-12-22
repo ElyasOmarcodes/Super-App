@@ -121,6 +121,7 @@ fun MainShell(
                 Tab.SETTINGS -> SettingsScreen(
                     state = state,
                     codeLength = codeLength,
+                    selfRepair = setup.selfRepair,
                     onUnlockMinutes = actions::setUnlockMinutes,
                     onClearLog = actions::clearLog,
                     onLockNow = actions::lockNow,

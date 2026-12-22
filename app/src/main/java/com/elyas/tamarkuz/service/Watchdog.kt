@@ -1,0 +1,86 @@
+package com.elyas.tamarkuz.service
+
+import android.content.ComponentName
+import android.content.Context
+import android.content.pm.PackageManager
+import android.provider.Settings
+import androidx.work.CoroutineWorker
+import androidx.work.ExistingPeriodicWorkPolicy
+import androidx.work.PeriodicWorkRequestBuilder
+import androidx.work.WorkManager
+import androidx.work.WorkerParameters
+import com.elyas.tamarkuz.data.Store
+import java.util.concurrent.TimeUnit
+
+/**
+ * Phone makers' battery savers kill background apps, and Android switches an
+ * accessibility service off when its process dies badly. The watchdog runs
+ * from WorkManager and from the guard service, brings the shields back, and
+ * says so when it cannot.
+ */
+object Watchdog {
+    private const val WORK = "watchdog"
+
+    fun schedule(context: Context) {
+        val request = PeriodicWorkRequestBuilder<WatchdogWorker>(15, TimeUnit.MINUTES).build()
+        WorkManager.getInstance(context)
+            .enqueueUniquePeriodicWork(WORK, ExistingPeriodicWorkPolicy.KEEP, request)
+    }
+
+    /** With WRITE_SECURE_SETTINGS (granted once over ADB) the app can turn its own service back on. */
+    fun canSelfRepair(context: Context) =
+        context.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
+
+    fun check(context: Context) {
+        Store.init(context)
+        val state = Store.state.value
+        var status = Permissions.status(context)
+
+        if (state.appShield && !status.accessibility && canSelfRepair(context)) {
+            runCatching { enableAccessibility(context) }
+            status = Permissions.status(context)
+        }
+
+        if (state.appShield && !status.accessibility) {
+            Notifications.shieldOff(
+                context,
+                Notifications.ID_ALERT_APPS,
+                "د اپونو ډال بند شو",
+                "Android د لاسرسي خدمت بند کړ. د بیا فعالولو لپاره دلته ټک وکړئ.",
+                Permissions.accessibilitySettingsIntent(),
+            )
+        } else {
+            Notifications.cancel(context, Notifications.ID_ALERT_APPS)
+        }
+
+        if (state.callShield && !status.screeningRole) {
+            Notifications.shieldOff(
+                context,
+                Notifications.ID_ALERT_CALLS,
+                "د زنګونو ډال بند شو",
+                "تمرکز نور د زنګ څارونکی نه دی. د بیا فعالولو لپاره اپ پرانیزئ.",
+                null,
+            )
+        } else {
+            Notifications.cancel(context, Notifications.ID_ALERT_CALLS)
+        }
+
+        CallGuardService.sync(context)
+    }
+
+    private fun enableAccessibility(context: Context) {
+        val me = ComponentName(context, AppBlockerService::class.java).flattenToString()
+        val resolver = context.contentResolver
+        val current = Settings.Secure.getString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES).orEmpty()
+        val services = current.split(':').filter { it.isNotBlank() && it != me } + me
+        Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, services.joinToString(":"))
+        Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+    }
+}
+
+class WatchdogWorker(context: Context, params: WorkerParameters) : CoroutineWorker(context, params) {
+    override suspend fun doWork(): Result {
+        runCatching { Watchdog.check(applicationContext) }
+        return Result.success()
+    }
+}

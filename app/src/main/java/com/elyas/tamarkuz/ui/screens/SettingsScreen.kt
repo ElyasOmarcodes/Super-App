@@ -1,5 +1,6 @@
 package com.elyas.tamarkuz.ui.screens
 
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -15,6 +16,7 @@ import androidx.compose.material.icons.rounded.History
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.PhoneDisabled
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.FilterChip
@@ -47,6 +49,7 @@ import java.util.Locale
 fun SettingsScreen(
     state: AppState,
     codeLength: Int,
+    selfRepair: Boolean,
     onUnlockMinutes: (Int) -> Unit,
     onClearLog: () -> Unit,
     onLockNow: () -> Unit,
@@ -131,6 +134,8 @@ fun SettingsScreen(
             }
         }
 
+        item { KeepAliveCard(selfRepair) }
+
         item {
             SectionTitle("د بند شوو زنګونو تاریخچه") {
                 if (state.blockedCalls.isNotEmpty()) {
@@ -161,6 +166,54 @@ fun SettingsScreen(
                             )
                         }
                     }
+                }
+            }
+        }
+    }
+}
+
+private const val ADB_GRANT = "adb shell pm grant com.elyas.tamarkuz android.permission.WRITE_SECURE_SETTINGS"
+
+@Composable
+private fun KeepAliveCard(selfRepair: Boolean) {
+    SoftCard {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBubble(Icons.Rounded.Shield, if (selfRepair) Brand.Mint else Brand.Coral)
+            HSpace(14.dp)
+            Column(Modifier.weight(1f)) {
+                Text("ډال تل فعال وساتئ", style = MaterialTheme.typography.titleSmall)
+                Text(
+                    if (selfRepair) "ځان رغونه فعاله ده: که Android ډال بند کړي، تمرکز یې پخپله بیا فعالوي."
+                    else "ځینې تلیفونونه شاته اپونه وژني. لاندې ګامونه یې مخه نیسي.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        }
+        VSpace(10.dp)
+        Text(
+            "۱. د اپ معلومات ← Battery ← Unrestricted (Xiaomi: Autostart فعال کړئ؛ Samsung: Never sleeping apps ته یې زیات کړئ).\n" +
+                "۲. په Recent apps کې تمرکز قفل کړئ.\n" +
+                "۳. که ډال بند شي، یوه خبرتیا درځي؛ په هغې ټک وکړئ.",
+            style = MaterialTheme.typography.bodySmall,
+        )
+        if (!selfRepair) {
+            VSpace(10.dp)
+            Text(
+                "۴. د بشپړې ځان رغونې لپاره یو ځل له کمپیوټر څخه:",
+                style = MaterialTheme.typography.bodySmall,
+            )
+            VSpace(6.dp)
+            CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+                androidx.compose.foundation.text.selection.SelectionContainer {
+                    Text(
+                        ADB_GRANT,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = androidx.compose.ui.text.font.FontFamily.Monospace),
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .background(MaterialTheme.colorScheme.surfaceContainer, RoundedCornerShape(12.dp))
+                            .padding(10.dp),
+                    )
                 }
             }
         }

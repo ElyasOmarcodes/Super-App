@@ -35,9 +35,16 @@ class AppBlockerService : AccessibilityService() {
         Store.init(applicationContext)
         val filter = IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") }
         ContextCompat.registerReceiver(this, installReceiver, filter, ContextCompat.RECEIVER_EXPORTED)
+        Notifications.cancel(this, Notifications.ID_ALERT_APPS)
+        CallGuardService.sync(this)
     }
 
     override fun onAccessibilityEvent(event: AccessibilityEvent) {
+        // A crash here makes Android switch the service off, so nothing may escape.
+        runCatching { handle(event) }
+    }
+
+    private fun handle(event: AccessibilityEvent) {
         if (event.eventType != AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED) return
         val pkg = event.packageName?.toString() ?: return
         if (pkg == packageName) return
@@ -54,7 +61,7 @@ class AppBlockerService : AccessibilityService() {
 
         performGlobalAction(GLOBAL_ACTION_HOME)
         Store.countBlockedOpen()
-        startActivity(BlockActivity.intent(this, app.id, pkg))
+        runCatching { startActivity(BlockActivity.intent(this, app.id, pkg)) }
     }
 
     override fun onInterrupt() = Unit
