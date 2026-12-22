@@ -14,9 +14,9 @@ object PhoneNumbers {
         return da.takeLast(SIGNIFICANT) == db.takeLast(SIGNIFICANT)
     }
 
-    /** Hidden and empty numbers are never on the whitelist. */
-    fun isAllowed(number: String?, whitelist: List<WhitelistEntry>): Boolean {
+    /** Whether [number] is on [list]. Hidden and empty numbers are never on any list. */
+    fun isAllowed(number: String?, list: List<PhoneEntry>): Boolean {
         if (number.isNullOrBlank()) return false
-        return whitelist.any { same(it.number, number) }
+        return list.any { same(it.number, number) }
     }
 }

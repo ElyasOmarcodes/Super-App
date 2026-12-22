@@ -9,20 +9,28 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
- * Single source of truth for the app, the call screener and the accessibility
+ * Single source of truth for the app, the call guards and the accessibility
  * service. Everything runs in one process, so a StateFlow over SharedPreferences
  * keeps them all in step.
  */
 object Store {
     private const val FILE = "tamarkuz"
     private const val K_WHITELIST = "whitelist"
+    private const val K_BLACKLIST = "blacklist"
+    private const val K_CALL_MODE = "call_mode"
+    private const val K_NON_CONTACTS = "block_non_contacts"
+    private const val K_HIDDEN = "block_hidden"
     private const val K_APPS = "apps"
     private const val K_CALL_SHIELD = "call_shield"
     private const val K_APP_SHIELD = "app_shield"
     private const val K_UNLOCK_MIN = "unlock_minutes"
+    private const val K_STRICT = "strict_mode"
+    private const val K_FACTORY_RESET = "block_factory_reset"
+    private const val K_SAFE_BOOT = "block_safe_boot"
     private const val K_CALLS = "blocked_calls"
     private const val K_OPENS = "blocked_opens"
     private const val K_UNLOCKED = "unlocked_until"
+    private const val K_SUSPENDED = "suspended"
     private const val MAX_LOG = 100
 
     private var prefs: SharedPreferences? = null
@@ -40,16 +48,32 @@ object Store {
     // region mutations
 
     fun setCallShield(on: Boolean) = update { it.copy(callShield = on) }
+    fun setCallMode(mode: CallMode) = update { it.copy(callMode = mode) }
+    fun setBlockNonContacts(on: Boolean) = update { it.copy(blockNonContacts = on) }
+    fun setBlockHidden(on: Boolean) = update { it.copy(blockHidden = on) }
     fun setAppShield(on: Boolean) = update { it.copy(appShield = on) }
     fun setUnlockMinutes(min: Int) = update { it.copy(unlockMinutes = min) }
+    fun setStrictMode(on: Boolean) = update { it.copy(strictMode = on) }
+    fun setBlockFactoryReset(on: Boolean) = update { it.copy(blockFactoryReset = on) }
+    fun setBlockSafeBoot(on: Boolean) = update { it.copy(blockSafeBoot = on) }
+    fun setSuspended(packages: Set<String>) = update { it.copy(suspended = packages) }
 
-    fun addToWhitelist(name: String, number: String) = update { s ->
-        if (s.whitelist.any { PhoneNumbers.same(it.number, number) }) s
-        else s.copy(whitelist = s.whitelist + WhitelistEntry(name.trim(), number.trim()))
+    /** Adding a number to one list takes it off the other, so a number is never both. */
+    fun addNumber(list: PhoneList, name: String, number: String) = update { s ->
+        val entry = PhoneEntry(name.trim(), number.trim())
+        val white = s.whitelist.filterNot { PhoneNumbers.same(it.number, number) }
+        val black = s.blacklist.filterNot { PhoneNumbers.same(it.number, number) }
+        when (list) {
+            PhoneList.WHITE -> s.copy(whitelist = white + entry, blacklist = black)
+            PhoneList.BLACK -> s.copy(whitelist = white, blacklist = black + entry)
+        }
     }
 
-    fun removeFromWhitelist(entry: WhitelistEntry) = update { s ->
-        s.copy(whitelist = s.whitelist - entry)
+    fun removeNumber(list: PhoneList, entry: PhoneEntry) = update { s ->
+        when (list) {
+            PhoneList.WHITE -> s.copy(whitelist = s.whitelist - entry)
+            PhoneList.BLACK -> s.copy(blacklist = s.blacklist - entry)
+        }
     }
 
     fun setAppEnabled(id: String, enabled: Boolean) = updateApp(id) { it.copy(enabled = enabled) }
@@ -73,8 +97,9 @@ object Store {
         s.copy(apps = s.apps.filterNot { it.id == id && it.isCustom })
     }
 
-    fun logBlockedCall(number: String) = update { s ->
-        s.copy(blockedCalls = (listOf(BlockedCall(number, System.currentTimeMillis())) + s.blockedCalls).take(MAX_LOG))
+    fun logBlockedCall(number: String, reason: BlockReason) = update { s ->
+        val entry = BlockedCall(number, System.currentTimeMillis(), reason)
+        s.copy(blockedCalls = (listOf(entry) + s.blockedCalls).take(MAX_LOG))
     }
 
     fun clearCallLog() = update { it.copy(blockedCalls = emptyList()) }
@@ -82,8 +107,9 @@ object Store {
     fun countBlockedOpen() = update { it.copy(blockedOpens = it.blockedOpens + 1) }
 
     fun unlockTemporarily(appId: String) = update { s ->
-        val until = System.currentTimeMillis() + s.unlockMinutes * 60_000L
-        s.copy(unlockedUntil = s.unlockedUntil.filterValues { it > System.currentTimeMillis() } + (appId to until))
+        val now = System.currentTimeMillis()
+        val until = now + s.unlockMinutes * 60_000L
+        s.copy(unlockedUntil = s.unlockedUntil.filterValues { it > now } + (appId to until))
     }
 
     fun isTemporarilyUnlocked(appId: String): Boolean =
@@ -104,17 +130,13 @@ object Store {
     }
 
     private fun load(p: SharedPreferences): AppState {
-        val whitelist = p.getString(K_WHITELIST, null)?.let { json ->
-            JSONArray(json).objects().map { WhitelistEntry(it.getString("name"), it.getString("number")) }
-        } ?: emptyList()
-
         val saved = p.getString(K_APPS, null)?.let { json ->
             JSONArray(json).objects().map { o ->
                 BlockedApp(
                     id = o.getString("id"),
                     label = o.getString("label"),
                     packages = o.getJSONArray("packages").strings(),
-                    mode = runCatching { BlockMode.valueOf(o.getString("mode")) }.getOrDefault(BlockMode.ABSOLUTE),
+                    mode = enumOr(o.optString("mode"), BlockMode.ABSOLUTE),
                     enabled = o.optBoolean("enabled", true),
                     color = o.optLong("color", 0xFF7F52FF),
                 )
@@ -128,7 +150,13 @@ object Store {
         } + saved.filter { it.isCustom }
 
         val calls = p.getString(K_CALLS, null)?.let { json ->
-            JSONArray(json).objects().map { BlockedCall(it.getString("number"), it.getLong("time")) }
+            JSONArray(json).objects().map {
+                BlockedCall(
+                    it.getString("number"),
+                    it.getLong("time"),
+                    enumOr(it.optString("reason"), BlockReason.NOT_WHITELISTED),
+                )
+            }
         } ?: emptyList()
 
         val unlocked = p.getString(K_UNLOCKED, null)?.let { json ->
@@ -137,21 +165,26 @@ object Store {
         } ?: emptyMap()
 
         return AppState(
-            whitelist = whitelist,
             callShield = p.getBoolean(K_CALL_SHIELD, true),
+            callMode = enumOr(p.getString(K_CALL_MODE, null), CallMode.WHITELIST),
+            whitelist = loadNumbers(p, K_WHITELIST),
+            blacklist = loadNumbers(p, K_BLACKLIST),
+            blockNonContacts = p.getBoolean(K_NON_CONTACTS, false),
+            blockHidden = p.getBoolean(K_HIDDEN, true),
             appShield = p.getBoolean(K_APP_SHIELD, true),
             apps = apps,
             unlockMinutes = p.getInt(K_UNLOCK_MIN, 10),
+            strictMode = p.getBoolean(K_STRICT, false),
+            blockFactoryReset = p.getBoolean(K_FACTORY_RESET, false),
+            blockSafeBoot = p.getBoolean(K_SAFE_BOOT, false),
             blockedCalls = calls,
             blockedOpens = p.getInt(K_OPENS, 0),
             unlockedUntil = unlocked,
+            suspended = p.getStringSet(K_SUSPENDED, emptySet()).orEmpty().toSet(),
         )
     }
 
     private fun save(p: SharedPreferences, s: AppState) {
-        val whitelist = JSONArray().apply {
-            s.whitelist.forEach { put(JSONObject().put("name", it.name).put("number", it.number)) }
-        }
         val apps = JSONArray().apply {
             s.apps.forEach { a ->
                 put(
@@ -166,21 +199,43 @@ object Store {
             }
         }
         val calls = JSONArray().apply {
-            s.blockedCalls.forEach { put(JSONObject().put("number", it.number).put("time", it.time)) }
+            s.blockedCalls.forEach {
+                put(JSONObject().put("number", it.number).put("time", it.time).put("reason", it.reason.name))
+            }
         }
         val unlocked = JSONObject().apply { s.unlockedUntil.forEach { (k, v) -> put(k, v) } }
 
         p.edit()
-            .putString(K_WHITELIST, whitelist.toString())
-            .putString(K_APPS, apps.toString())
             .putBoolean(K_CALL_SHIELD, s.callShield)
+            .putString(K_CALL_MODE, s.callMode.name)
+            .putString(K_WHITELIST, numbersJson(s.whitelist))
+            .putString(K_BLACKLIST, numbersJson(s.blacklist))
+            .putBoolean(K_NON_CONTACTS, s.blockNonContacts)
+            .putBoolean(K_HIDDEN, s.blockHidden)
             .putBoolean(K_APP_SHIELD, s.appShield)
+            .putString(K_APPS, apps.toString())
             .putInt(K_UNLOCK_MIN, s.unlockMinutes)
+            .putBoolean(K_STRICT, s.strictMode)
+            .putBoolean(K_FACTORY_RESET, s.blockFactoryReset)
+            .putBoolean(K_SAFE_BOOT, s.blockSafeBoot)
             .putString(K_CALLS, calls.toString())
             .putInt(K_OPENS, s.blockedOpens)
             .putString(K_UNLOCKED, unlocked.toString())
+            .putStringSet(K_SUSPENDED, s.suspended)
             .apply()
     }
+
+    private fun loadNumbers(p: SharedPreferences, key: String): List<PhoneEntry> =
+        p.getString(key, null)?.let { json ->
+            JSONArray(json).objects().map { PhoneEntry(it.getString("name"), it.getString("number")) }
+        } ?: emptyList()
+
+    private fun numbersJson(list: List<PhoneEntry>) = JSONArray().apply {
+        list.forEach { put(JSONObject().put("name", it.name).put("number", it.number)) }
+    }.toString()
+
+    private inline fun <reified E : Enum<E>> enumOr(name: String?, fallback: E): E =
+        runCatching { enumValueOf<E>(name!!) }.getOrDefault(fallback)
 
     private fun JSONArray.objects(): List<JSONObject> = (0 until length()).map { getJSONObject(it) }
     private fun JSONArray.strings(): List<String> = (0 until length()).map { getString(it) }

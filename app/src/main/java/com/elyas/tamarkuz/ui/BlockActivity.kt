@@ -60,7 +60,7 @@ class BlockActivity : ComponentActivity() {
     }
 
     private fun openUnlocked(appId: String, pkg: String) {
-        Store.unlockTemporarily(appId)
+        com.elyas.tamarkuz.service.Protection.unlock(this, appId)
         Toast.makeText(this, "د ${Store.state.value.unlockMinutes} دقیقو لپاره خلاص شو", Toast.LENGTH_SHORT).show()
         packageManager.getLaunchIntentForPackage(pkg)?.let {
             startActivity(it.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

@@ -16,17 +16,43 @@ import com.elyas.tamarkuz.data.InstalledApp
 data class SetupStatus(
     val screeningRole: Boolean = false,
     val phone: Boolean = false,
+    val contacts: Boolean = false,
     val accessibility: Boolean = false,
     val notifications: Boolean = false,
     val battery: Boolean = false,
-    /** Not part of setup: the optional ADB grant that lets the watchdog self-repair. */
+    /** Android 11+ resets permissions of apps it thinks are unused; true when exempt. */
+    val hibernationExempt: Boolean = false,
+    /** False when this phone has no maker-specific autostart screen. */
+    val autostartAvailable: Boolean = false,
+    val admin: Boolean = false,
+    val strict: Boolean = false,
+    val deviceOwner: Boolean = false,
+    /** The optional ADB grant that lets the watchdog turn accessibility back on. */
     val selfRepair: Boolean = false,
 ) {
-    val allDone: Boolean get() = screeningRole && phone && accessibility && notifications && battery
-    val doneCount: Int get() = listOf(screeningRole, phone, accessibility, notifications, battery).count { it }
+    val basicDone: Boolean get() = screeningRole && phone && accessibility && notifications && battery && hibernationExempt
+    val basicCount: Int get() = listOf(screeningRole, phone, accessibility, notifications, battery, hibernationExempt).count { it }
+
+    /** 0 to 100, for the ring on the home screen. */
+    val score: Int
+        get() {
+            val basic = basicCount / 6f * 50f
+            val strictPart = (if (admin) 10f else 0f) + (if (strict) 15f else 0f)
+            val ownerPart = (if (deviceOwner) 20f else 0f) + (if (selfRepair) 5f else 0f)
+            return (basic + strictPart + ownerPart).toInt().coerceIn(0, 100)
+        }
+
+    /** 0 nothing, 1 basic, 2 strict, 3 fortress. */
+    val level: Int
+        get() = when {
+            deviceOwner -> 3
+            admin && strict -> 2
+            basicDone -> 1
+            else -> 0
+        }
 }
 
-enum class SetupItem { SCREENING_ROLE, PHONE, ACCESSIBILITY, NOTIFICATIONS, BATTERY }
+enum class SetupItem { SCREENING_ROLE, PHONE, CONTACTS, ACCESSIBILITY, NOTIFICATIONS, BATTERY, HIBERNATION, AUTOSTART, ADMIN }
 
 object Permissions {
     val phone = arrayOf(
@@ -34,15 +60,25 @@ object Permissions {
         Manifest.permission.READ_CALL_LOG,
         Manifest.permission.ANSWER_PHONE_CALLS,
     )
+    val contacts = arrayOf(Manifest.permission.READ_CONTACTS)
 
-    fun status(context: Context) = SetupStatus(
+    fun notificationsList(): Array<String> =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) arrayOf(Manifest.permission.POST_NOTIFICATIONS) else emptyArray()
+
+    fun status(context: Context, strictMode: Boolean) = SetupStatus(
         screeningRole = hasScreeningRole(context),
         phone = phone.all { granted(context, it) },
+        contacts = contacts.all { granted(context, it) },
         accessibility = accessibilityEnabled(context),
-        notifications = Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU ||
-            granted(context, Manifest.permission.POST_NOTIFICATIONS),
+        notifications = notificationsList().all { granted(context, it) },
         battery = context.getSystemService(PowerManager::class.java)
             ?.isIgnoringBatteryOptimizations(context.packageName) == true,
+        hibernationExempt = Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
+            context.packageManager.isAutoRevokeWhitelisted || Protection.isAdmin(context),
+        autostartAvailable = Autostart.intent(context) != null,
+        admin = Protection.isAdmin(context),
+        strict = strictMode,
+        deviceOwner = Protection.isDeviceOwner(context),
         selfRepair = Watchdog.canSelfRepair(context),
     )
 
@@ -61,6 +97,11 @@ object Permissions {
     @Suppress("BatteryLife")
     fun batteryIntent(context: Context) =
         Intent(Settings.ACTION_REQUEST_IGNORE_BATTERY_OPTIMIZATIONS, Uri.parse("package:${context.packageName}"))
+
+    fun hibernationIntent(context: Context): Intent =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            Intent(Intent.ACTION_AUTO_REVOKE_PERMISSIONS, Uri.fromParts("package", context.packageName, null))
+        } else appDetailsIntent(context)
 
     fun launchableApps(context: Context): List<InstalledApp> {
         val pm = context.packageManager
@@ -89,4 +130,34 @@ object Permissions {
 
     private fun granted(context: Context, permission: String) =
         ContextCompat.checkSelfPermission(context, permission) == PackageManager.PERMISSION_GRANTED
+}
+
+/**
+ * Phone makers hide a second "may this app start by itself" switch behind their
+ * own screens. These are the screens known to the community (dontkillmyapp.com
+ * and the AutoStarter library); the first one this phone has wins.
+ */
+object Autostart {
+    private val screens = listOf(
+        "com.miui.securitycenter" to "com.miui.permcenter.autostart.AutoStartManagementActivity",
+        "com.transsion.phonemaster" to "com.cyin.himgr.autostart.AutoStartActivity",
+        "com.coloros.safecenter" to "com.coloros.safecenter.permission.startup.StartupAppListActivity",
+        "com.coloros.safecenter" to "com.coloros.safecenter.startupapp.StartupAppListActivity",
+        "com.oplus.safecenter" to "com.oplus.safecenter.permission.startup.StartupAppListActivity",
+        "com.oppo.safe" to "com.oppo.safe.permission.startup.StartupAppListActivity",
+        "com.vivo.permissionmanager" to "com.vivo.permissionmanager.activity.BgStartUpManagerActivity",
+        "com.iqoo.secure" to "com.iqoo.secure.ui.phoneoptimize.AddWhiteListActivity",
+        "com.huawei.systemmanager" to "com.huawei.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+        "com.huawei.systemmanager" to "com.huawei.systemmanager.optimize.process.ProtectActivity",
+        "com.honor.systemmanager" to "com.honor.systemmanager.startupmgr.ui.StartupNormalAppListActivity",
+        "com.samsung.android.lool" to "com.samsung.android.sm.battery.ui.BatteryActivity",
+        "com.samsung.android.lool" to "com.samsung.android.sm.ui.battery.BatteryActivity",
+        "com.oneplus.security" to "com.oneplus.security.chainlaunch.view.ChainLaunchAppListActivity",
+        "com.asus.mobilemanager" to "com.asus.mobilemanager.entry.FunctionActivity",
+        "com.letv.android.letvsafe" to "com.letv.android.letvsafe.AutobootManageActivity",
+    )
+
+    fun intent(context: Context): Intent? = screens.asSequence()
+        .map { (pkg, cls) -> Intent().setComponent(ComponentName(pkg, cls)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
+        .firstOrNull { runCatching { context.packageManager.resolveActivity(it, 0) != null }.getOrDefault(false) }
 }

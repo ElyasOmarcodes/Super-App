@@ -26,6 +26,9 @@ object Brand {
     val Magenta = Color(0xFFC811E2)
     val Coral = Color(0xFFE54857)
     val Mint = Color(0xFF2BB673)
+    val Sky = Color(0xFF3D8BFF)
+    val Amber = Color(0xFFFF9F0A)
+    val Slate = Color(0xFF8E8AA0)
 
     val gradient = Brush.linearGradient(listOf(Violet, Magenta, Coral))
     val softGradient = Brush.linearGradient(listOf(Color(0xFF9B7BFF), Color(0xFFD35BEA), Color(0xFFF07A85)))

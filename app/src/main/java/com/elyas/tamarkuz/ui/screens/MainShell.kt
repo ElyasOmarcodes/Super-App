@@ -1,59 +1,92 @@
 package com.elyas.tamarkuz.ui.screens
 
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.systemBars
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.outlined.Call
+import androidx.compose.material.icons.outlined.GridView
+import androidx.compose.material.icons.outlined.Home
+import androidx.compose.material.icons.outlined.Shield
+import androidx.compose.material.icons.rounded.Call
+import androidx.compose.material.icons.rounded.GridView
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Settings
-import androidx.compose.material.icons.rounded.VerifiedUser
-import androidx.compose.material3.Icon
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
-import androidx.compose.material3.Scaffold
-import androidx.compose.material3.Text
+import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.unit.dp
 import com.elyas.tamarkuz.data.AppState
 import com.elyas.tamarkuz.data.BlockMode
+import com.elyas.tamarkuz.data.BlockedApp
+import com.elyas.tamarkuz.data.CallMode
 import com.elyas.tamarkuz.data.InstalledApp
-import com.elyas.tamarkuz.data.WhitelistEntry
+import com.elyas.tamarkuz.data.PhoneEntry
+import com.elyas.tamarkuz.data.PhoneList
 import com.elyas.tamarkuz.service.SetupItem
 import com.elyas.tamarkuz.service.SetupStatus
+import com.elyas.tamarkuz.ui.components.AuroraBackground
+import com.elyas.tamarkuz.ui.components.GlassNavBar
+import com.elyas.tamarkuz.ui.components.NavItem
+import dev.chrisbanes.haze.hazeSource
+import dev.chrisbanes.haze.rememberHazeState
 
-enum class Tab(val label: String, val icon: ImageVector) {
-    HOME("کور", Icons.Rounded.Home),
-    WHITELIST("سپین لیست", Icons.Rounded.VerifiedUser),
-    APPS("اپونه", Icons.Rounded.Apps),
-    SETTINGS("تنظیمات", Icons.Rounded.Settings),
+enum class Tab(val label: String, val icon: ImageVector, val selectedIcon: ImageVector) {
+    HOME("کور", Icons.Outlined.Home, Icons.Rounded.Home),
+    CALLS("زنګونه", Icons.Outlined.Call, Icons.Rounded.Call),
+    APPS("اپونه", Icons.Outlined.GridView, Icons.Rounded.GridView),
+    PROTECTION("ساتنه", Icons.Outlined.Shield, Icons.Rounded.Shield),
 }
 
 /** Every action the UI can ask for, so screens stay free of Android plumbing. */
 interface ShellActions {
     fun selectTab(tab: Tab)
+    fun lockNow()
+
     fun setCallShield(on: Boolean)
+    fun setCallMode(mode: CallMode)
+    fun setBlockNonContacts(on: Boolean)
+    fun setBlockHidden(on: Boolean)
+    fun addNumber(list: PhoneList, name: String, number: String)
+    fun removeNumber(list: PhoneList, entry: PhoneEntry)
+    fun pickContact(list: PhoneList)
+    fun clearLog()
+
     fun setAppShield(on: Boolean)
-    fun setup(item: SetupItem)
-    fun addNumber(name: String, number: String)
-    fun removeNumber(entry: WhitelistEntry)
-    fun pickContact()
     fun setAppEnabled(id: String, on: Boolean)
     fun setAppMode(id: String, mode: BlockMode)
+    fun openUnlocked(app: BlockedApp)
     fun removeApp(id: String)
     fun loadInstalled(): List<InstalledApp>
     fun addApp(app: InstalledApp)
+
+    fun setup(item: SetupItem)
+    fun setStrictMode(on: Boolean)
+    fun setBlockFactoryReset(on: Boolean)
+    fun setBlockSafeBoot(on: Boolean)
     fun setUnlockMinutes(min: Int)
-    fun clearLog()
-    fun lockNow()
+    fun releaseAll()
 }
+
+/** Screens get the insets they must keep clear of: the status bar on top, the floating bar below. */
+fun PaddingValues.screen() = PaddingValues(
+    start = 16.dp,
+    end = 16.dp,
+    top = calculateTopPadding() + 10.dp,
+    bottom = calculateBottomPadding() + 68.dp + 34.dp,
+)
 
 @Composable
 fun MainShell(
@@ -64,70 +97,39 @@ fun MainShell(
     codeLength: Int,
     actions: ShellActions,
 ) {
-    Scaffold(
-        containerColor = MaterialTheme.colorScheme.background,
-        bottomBar = {
-            NavigationBar(containerColor = MaterialTheme.colorScheme.surface, tonalElevation = 0.dp) {
-                Tab.entries.forEach { t ->
-                    NavigationBarItem(
-                        selected = t == tab,
-                        onClick = { actions.selectTab(t) },
-                        icon = { Icon(t.icon, contentDescription = null) },
-                        label = { Text(t.label, style = MaterialTheme.typography.labelMedium) },
-                        colors = NavigationBarItemDefaults.colors(
-                            indicatorColor = MaterialTheme.colorScheme.primaryContainer,
-                            selectedIconColor = MaterialTheme.colorScheme.primary,
-                            selectedTextColor = MaterialTheme.colorScheme.primary,
-                        ),
-                    )
+    val haze = rememberHazeState()
+    val insets = WindowInsets.systemBars.asPaddingValues()
+
+    Box(Modifier.fillMaxSize()) {
+        AuroraBackground(Modifier.fillMaxSize().hazeSource(haze)) {
+            AnimatedContent(
+                targetState = tab,
+                transitionSpec = {
+                    (fadeIn(tween(220)) + scaleIn(tween(260), initialScale = 0.985f)) togetherWith fadeOut(tween(120))
+                },
+                label = "tab",
+                modifier = Modifier.fillMaxSize(),
+            ) { current ->
+                when (current) {
+                    Tab.HOME -> HomeScreen(state, setup, actions, insets)
+                    Tab.CALLS -> CallsScreen(state, setup, actions, insets)
+                    Tab.APPS -> AppsScreen(state, installed, actions, insets)
+                    Tab.PROTECTION -> ProtectionScreen(state, setup, codeLength, actions, insets)
                 }
             }
-        },
-    ) { padding ->
-        AnimatedContent(
-            targetState = tab,
-            transitionSpec = {
-                (fadeIn() + slideInVertically { it / 24 }) togetherWith fadeOut()
-            },
-            label = "tab",
-            modifier = Modifier.fillMaxSize(),
-        ) { current ->
-            when (current) {
-                Tab.HOME -> HomeScreen(
-                    state = state,
-                    setup = setup,
-                    onCallShield = actions::setCallShield,
-                    onAppShield = actions::setAppShield,
-                    onSetup = actions::setup,
-                    contentPadding = padding,
-                )
-                Tab.WHITELIST -> WhitelistScreen(
-                    entries = state.whitelist,
-                    onAdd = actions::addNumber,
-                    onRemove = actions::removeNumber,
-                    onPickContact = actions::pickContact,
-                    contentPadding = padding,
-                )
-                Tab.APPS -> AppsScreen(
-                    apps = state.apps,
-                    installed = installed,
-                    onEnabled = actions::setAppEnabled,
-                    onMode = actions::setAppMode,
-                    onRemove = actions::removeApp,
-                    loadInstalled = actions::loadInstalled,
-                    onAddApp = actions::addApp,
-                    contentPadding = padding,
-                )
-                Tab.SETTINGS -> SettingsScreen(
-                    state = state,
-                    codeLength = codeLength,
-                    selfRepair = setup.selfRepair,
-                    onUnlockMinutes = actions::setUnlockMinutes,
-                    onClearLog = actions::clearLog,
-                    onLockNow = actions::lockNow,
-                    contentPadding = padding,
-                )
-            }
         }
+
+        GlassNavBar(
+            items = Tab.entries.map {
+                NavItem(it.label, it.icon, it.selectedIcon, badge = it == Tab.PROTECTION && !setup.basicDone)
+            },
+            selected = tab.ordinal,
+            onSelect = { actions.selectTab(Tab.entries[it]) },
+            hazeState = haze,
+            modifier = Modifier
+                .align(Alignment.BottomCenter)
+                .navigationBarsPadding()
+                .padding(horizontal = 18.dp, vertical = 12.dp),
+        )
     }
 }

@@ -34,14 +34,20 @@ object Watchdog {
     fun check(context: Context) {
         Store.init(context)
         val state = Store.state.value
-        var status = Permissions.status(context)
+        // Device-owner policies first: they do not depend on anything else staying alive.
+        runCatching { Protection.sync(context) }
 
-        if (state.appShield && !status.accessibility && canSelfRepair(context)) {
+        var status = Permissions.status(context, state.strictMode)
+        val needsAccessibility = state.appShield || state.strictMode
+
+        if (needsAccessibility && !status.accessibility && canSelfRepair(context)) {
             runCatching { enableAccessibility(context) }
-            status = Permissions.status(context)
+            status = Permissions.status(context, state.strictMode)
         }
 
-        if (state.appShield && !status.accessibility) {
+        // As device owner, blocked apps are suspended by Android itself, so a dead
+        // accessibility service only weakens strict mode: still worth a warning.
+        if (needsAccessibility && !status.accessibility) {
             Notifications.shieldOff(
                 context,
                 Notifications.ID_ALERT_APPS,

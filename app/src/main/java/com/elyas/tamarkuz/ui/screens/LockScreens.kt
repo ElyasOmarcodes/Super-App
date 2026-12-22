@@ -69,7 +69,7 @@ fun LockScreen(codeLength: Int, onSubmit: (String) -> Boolean, initial: String =
             Text("تمرکز", style = MaterialTheme.typography.headlineLarge, color = Color.White)
             VSpace(6.dp)
             Text(
-                "ارام ذهن، ژوره مطالعه",
+                greeting() + " · ارام ذهن، ژوره مطالعه",
                 style = MaterialTheme.typography.bodyLarge,
                 color = Color.White.copy(alpha = 0.85f),
             )
@@ -148,6 +148,47 @@ fun BlockScreen(
                     }
                 }
             }
+        }
+    }
+}
+
+/**
+ * The code asked for again before a protection is relaxed. Kept separate from
+ * the dialog window so it can be previewed and screenshotted on its own.
+ */
+@Composable
+fun CodeSheetContent(title: String, subtitle: String, codeLength: Int, onSubmit: (String) -> Boolean, onCancel: () -> Unit) {
+    Box(
+        Modifier
+            .fillMaxWidth()
+            .clip(androidx.compose.foundation.shape.RoundedCornerShape(34.dp))
+    ) {
+        GradientBackground(Modifier.matchParentSize()) {}
+        Column(
+            Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 24.dp),
+            horizontalAlignment = Alignment.CenterHorizontally,
+        ) {
+            HaloIcon(Icons.Rounded.Lock)
+            VSpace(14.dp)
+            Text(title, style = MaterialTheme.typography.titleLarge, color = Color.White, textAlign = TextAlign.Center)
+            VSpace(4.dp)
+            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = Color.White.copy(alpha = 0.85f), textAlign = TextAlign.Center)
+            VSpace(20.dp)
+            CodeEntry(length = codeLength, onDark = true, onComplete = onSubmit, keySize = 64.dp)
+            VSpace(6.dp)
+            TextButton(onClick = onCancel) { Text("لغوه", color = Color.White) }
+        }
+    }
+}
+
+@Composable
+fun CodeSheet(title: String, subtitle: String, codeLength: Int, onSubmit: (String) -> Boolean, onCancel: () -> Unit) {
+    androidx.compose.ui.window.Dialog(
+        onDismissRequest = onCancel,
+        properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(Modifier.padding(16.dp)) {
+            CodeSheetContent(title, subtitle, codeLength, onSubmit, onCancel)
         }
     }
 }

@@ -17,24 +17,33 @@ import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
-import com.elyas.tamarkuz.data.PhoneNumbers
 import com.elyas.tamarkuz.data.Store
 
 /**
- * Keeps a phone-state listener alive and hangs up ringing calls from numbers
- * that are not whitelisted. It covers the calls the screening service never
- * sees, such as those from saved contacts. While either shield is on it also
- * keeps the app alive and runs [Watchdog] every few minutes.
+ * The app's always-on heart while any shield is on:
+ * - hangs up ringing calls the screening service never sees (saved contacts);
+ * - reacts the moment a blocked app is installed;
+ * - runs [Watchdog] every few minutes.
  */
 class CallGuardService : Service() {
 
-    private val receiver = object : BroadcastReceiver() {
+    private val phoneReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.getStringExtra(TelephonyManager.EXTRA_STATE) != TelephonyManager.EXTRA_STATE_RINGING) return
             // The broadcast arrives twice; only the copy with the number is useful.
             @Suppress("DEPRECATION")
             val number = intent.getStringExtra(TelephonyManager.EXTRA_INCOMING_NUMBER) ?: return
-            onRinging(number)
+            runCatching { onRinging(number) }
+        }
+    }
+
+    private val installReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
+            val pkg = intent.data?.schemeSpecificPart ?: return
+            val app = Store.state.value.appFor(pkg) ?: return
+            runCatching { Protection.syncSuspension(context) }
+            Notifications.appInstalled(context, app.label)
         }
     }
 
@@ -54,8 +63,13 @@ class CallGuardService : Service() {
         } else 0
         ServiceCompat.startForeground(this, Notifications.ID_GUARD, Notifications.guard(this), type)
         ContextCompat.registerReceiver(
-            this, receiver,
+            this, phoneReceiver,
             IntentFilter(TelephonyManager.ACTION_PHONE_STATE_CHANGED),
+            ContextCompat.RECEIVER_EXPORTED,
+        )
+        ContextCompat.registerReceiver(
+            this, installReceiver,
+            IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") },
             ContextCompat.RECEIVER_EXPORTED,
         )
         handler.postDelayed(tick, CHECK_EVERY_MS)
@@ -71,7 +85,8 @@ class CallGuardService : Service() {
 
     override fun onDestroy() {
         handler.removeCallbacks(tick)
-        runCatching { unregisterReceiver(receiver) }
+        runCatching { unregisterReceiver(phoneReceiver) }
+        runCatching { unregisterReceiver(installReceiver) }
         super.onDestroy()
     }
 
@@ -79,14 +94,12 @@ class CallGuardService : Service() {
 
     @SuppressLint("MissingPermission")
     private fun onRinging(number: String) {
-        val state = Store.state.value
-        if (!state.callShield || number.isBlank()) return
-        if (PhoneNumbers.isAllowed(number, state.whitelist)) return
+        if (number.isBlank()) return
         if (checkSelfPermission(Manifest.permission.ANSWER_PHONE_CALLS) != PackageManager.PERMISSION_GRANTED) return
+        if (!CallDecider.shouldBlock(this, number, contactWithoutPermission = true)) return
         val telecom = getSystemService(TelecomManager::class.java) ?: return
         @Suppress("DEPRECATION")
-        val ended = runCatching { telecom.endCall() }.getOrDefault(false)
-        if (ended) Store.logBlockedCall(number)
+        runCatching { telecom.endCall() }
     }
 
     companion object {
