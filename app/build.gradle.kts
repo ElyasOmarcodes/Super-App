@@ -67,7 +67,12 @@ android {
         unitTests {
             isIncludeAndroidResources = true
             // One test class per core pair; each fork loads its own copy of Android.
-            all { it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1) }
+            all {
+                it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1)
+                // Robolectric fetches Android itself, from the same mirror as settings.gradle.kts.
+                it.systemProperty("robolectric.dependency.repo.url", "https://maven-central.storage-download.googleapis.com/maven2")
+                it.systemProperty("robolectric.dependency.repo.id", "google-mirror")
+            }
         }
     }
 
