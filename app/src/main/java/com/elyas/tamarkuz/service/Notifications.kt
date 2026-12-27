@@ -21,6 +21,7 @@ object Notifications {
     const val ID_GUARD = 1
     const val ID_ALERT_APPS = 2
     const val ID_ALERT_CALLS = 3
+    const val ID_ALERT_ADMIN = 4
 
     fun createChannels(context: Context) {
         val nm = context.getSystemService(NotificationManager::class.java) ?: return

@@ -43,7 +43,20 @@ class CallGuardService : Service() {
             val pkg = intent.data?.schemeSpecificPart ?: return
             val app = Store.state.value.appFor(pkg) ?: return
             runCatching { Protection.syncSuspension(context) }
-            Notifications.appInstalled(context, app.label)
+            val label = runCatching {
+                context.packageManager.run { getApplicationLabel(getApplicationInfo(pkg, 0)).toString() }
+            }.getOrDefault(app.label)
+            Notifications.appInstalled(context, label)
+        }
+    }
+
+    /** The phone was just unlocked: the moment its owner would notice a dead shield, so check now. */
+    private val unlockReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            runCatching {
+                Store.init(context)
+                Watchdog.check(context)
+            }
         }
     }
 
@@ -72,7 +85,20 @@ class CallGuardService : Service() {
             IntentFilter(Intent.ACTION_PACKAGE_ADDED).apply { addDataScheme("package") },
             ContextCompat.RECEIVER_EXPORTED,
         )
+        ContextCompat.registerReceiver(
+            this, unlockReceiver,
+            IntentFilter(Intent.ACTION_USER_PRESENT).apply { addAction(Intent.ACTION_USER_UNLOCKED) },
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         handler.postDelayed(tick, CHECK_EVERY_MS)
+        Health.beat(this)
+        Watchdog.armHeartbeat(this)
+    }
+
+    /** Some phones kill the whole app when it is swiped off the recents list; come straight back. */
+    override fun onTaskRemoved(rootIntent: Intent?) {
+        if (wanted()) Watchdog.armHeartbeat(this, delayMs = 3_000)
+        super.onTaskRemoved(rootIntent)
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -87,6 +113,7 @@ class CallGuardService : Service() {
         handler.removeCallbacks(tick)
         runCatching { unregisterReceiver(phoneReceiver) }
         runCatching { unregisterReceiver(installReceiver) }
+        runCatching { unregisterReceiver(unlockReceiver) }
         super.onDestroy()
     }
 

@@ -2,6 +2,7 @@ package com.elyas.tamarkuz.data
 
 import android.content.Context
 import android.content.SharedPreferences
+import android.os.UserManager
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -9,6 +10,9 @@ import org.json.JSONArray
 import org.json.JSONObject
 
 /**
+ * Kept in device-protected storage, which is readable from the moment the phone
+ * boots: the shields work before the owner first unlocks the screen.
+ *
  * Single source of truth for the app, the call guards and the accessibility
  * service. Everything runs in one process, so a StateFlow over SharedPreferences
  * keeps them all in step.
@@ -31,6 +35,7 @@ object Store {
     private const val K_OPENS = "blocked_opens"
     private const val K_UNLOCKED = "unlocked_until"
     private const val K_SUSPENDED = "suspended"
+    private const val K_MOVED = "in_device_storage"
     private const val MAX_LOG = 100
 
     private var prefs: SharedPreferences? = null
@@ -40,10 +45,26 @@ object Store {
     @Synchronized
     fun init(context: Context) {
         if (prefs != null) return
-        val p = context.applicationContext.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        val app = context.applicationContext
+        val device = app.createDeviceProtectedStorageContext()
+        val moved = device.getSharedPreferences(FILE, Context.MODE_PRIVATE).getBoolean(K_MOVED, false)
+        val p = when {
+            moved -> device.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+            // Just booted and never migrated: the lists cannot be read yet. Try again after unlock.
+            app.getSystemService(UserManager::class.java)?.isUserUnlocked == false -> return
+            device.moveSharedPreferencesFrom(app, FILE) ->
+                device.getSharedPreferences(FILE, Context.MODE_PRIVATE).also { it.edit().putBoolean(K_MOVED, true).commit() }
+            else -> app.getSharedPreferences(FILE, Context.MODE_PRIVATE)
+        }
         prefs = p
         _state.value = load(p)
     }
+
+    /** False only before the first unlock after an update, when nothing is known and nothing may be blocked. */
+    val ready: Boolean get() = prefs != null
+
+    /** Whether the owner has ever changed anything, i.e. this is not a fresh install. */
+    val used: Boolean get() = prefs?.contains(K_APPS) == true
 
     // region mutations
 
@@ -79,14 +100,14 @@ object Store {
     fun setAppEnabled(id: String, enabled: Boolean) = updateApp(id) { it.copy(enabled = enabled) }
     fun setAppMode(id: String, mode: BlockMode) = updateApp(id) { it.copy(mode = mode) }
 
-    fun addCustomApp(app: InstalledApp) = update { s ->
+    fun addCustomApp(app: InstalledApp, mode: BlockMode = BlockMode.ABSOLUTE) = update { s ->
         if (s.apps.any { app.pkg in it.packages }) s
         else s.copy(
             apps = s.apps + BlockedApp(
                 id = BlockedApp.CUSTOM_PREFIX + app.pkg,
                 label = app.label,
                 packages = listOf(app.pkg),
-                mode = BlockMode.ABSOLUTE,
+                mode = mode,
                 enabled = true,
                 color = 0xFF7F52FF,
             )

@@ -20,6 +20,7 @@ object CallDecider {
      */
     fun shouldBlock(context: Context, number: String?, contactWithoutPermission: Boolean): Boolean {
         Store.init(context)
+        if (!Store.ready) return false
         val reason = CallRules.decide(number, Store.state.value) { isContact(context, it, contactWithoutPermission) }
             ?: return false
         Store.logBlockedCall(number.orEmpty(), reason)

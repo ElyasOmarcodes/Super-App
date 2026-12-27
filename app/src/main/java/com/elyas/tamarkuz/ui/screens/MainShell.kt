@@ -35,11 +35,13 @@ import com.elyas.tamarkuz.data.CallMode
 import com.elyas.tamarkuz.data.InstalledApp
 import com.elyas.tamarkuz.data.PhoneEntry
 import com.elyas.tamarkuz.data.PhoneList
+import com.elyas.tamarkuz.security.LockConfig
 import com.elyas.tamarkuz.service.SetupItem
 import com.elyas.tamarkuz.service.SetupStatus
 import com.elyas.tamarkuz.ui.components.AuroraBackground
 import com.elyas.tamarkuz.ui.components.GlassNavBar
 import com.elyas.tamarkuz.ui.components.NavItem
+import com.elyas.tamarkuz.ui.lock.LockTheme
 import dev.chrisbanes.haze.hazeSource
 import dev.chrisbanes.haze.rememberHazeState
 
@@ -70,7 +72,7 @@ interface ShellActions {
     fun openUnlocked(app: BlockedApp)
     fun removeApp(id: String)
     fun loadInstalled(): List<InstalledApp>
-    fun addApp(app: InstalledApp)
+    fun addApp(app: InstalledApp, mode: BlockMode)
 
     fun setup(item: SetupItem)
     fun setStrictMode(on: Boolean)
@@ -78,6 +80,17 @@ interface ShellActions {
     fun setBlockSafeBoot(on: Boolean)
     fun setUnlockMinutes(min: Int)
     fun releaseAll()
+
+    fun openLockSettings()
+    fun closeLockSettings()
+    fun changeCode()
+    fun setBiometric(on: Boolean)
+    fun setDeviceCredential(on: Boolean)
+    fun setCodeForSensitive(on: Boolean)
+    fun setShuffle(on: Boolean)
+    fun setAutoLock(ms: Long)
+    fun setTheme(theme: LockTheme)
+    fun pickPhoto()
 }
 
 /** Screens get the insets they must keep clear of: the status bar on top, the floating bar below. */
@@ -94,7 +107,7 @@ fun MainShell(
     state: AppState,
     setup: SetupStatus,
     installed: Set<String>,
-    codeLength: Int,
+    lock: LockConfig,
     actions: ShellActions,
 ) {
     val haze = rememberHazeState()
@@ -114,7 +127,7 @@ fun MainShell(
                     Tab.HOME -> HomeScreen(state, setup, actions, insets)
                     Tab.CALLS -> CallsScreen(state, setup, actions, insets)
                     Tab.APPS -> AppsScreen(state, installed, actions, insets)
-                    Tab.PROTECTION -> ProtectionScreen(state, setup, codeLength, actions, insets)
+                    Tab.PROTECTION -> ProtectionScreen(state, setup, lock, actions, insets)
                 }
             }
         }

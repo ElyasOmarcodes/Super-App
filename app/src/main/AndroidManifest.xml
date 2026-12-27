@@ -16,6 +16,9 @@
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
     <uses-permission android:name="android.permission.REQUEST_IGNORE_BATTERY_OPTIMIZATIONS" />
 
+    <!-- Fingerprint, face or the phone's own lock as a second way in -->
+    <uses-permission android:name="android.permission.USE_BIOMETRIC" />
+
     <!-- Optional, granted once over ADB: lets the watchdog switch the app blocker back on by itself -->
     <uses-permission
         android:name="android.permission.WRITE_SECURE_SETTINGS"
@@ -59,6 +62,7 @@
 
         <activity
             android:name=".ui.MainActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale|layoutDirection|locale"
             android:exported="true"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
@@ -69,6 +73,7 @@
 
         <activity
             android:name=".ui.BlockActivity"
+            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale|layoutDirection|locale"
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
@@ -76,6 +81,7 @@
 
         <service
             android:name=".service.WhitelistScreeningService"
+            android:directBootAware="true"
             android:exported="true"
             android:permission="android.permission.BIND_SCREENING_SERVICE">
             <intent-filter>
@@ -85,6 +91,7 @@
 
         <service
             android:name=".service.CallGuardService"
+            android:directBootAware="true"
             android:exported="false"
             android:foregroundServiceType="specialUse">
             <property
@@ -94,6 +101,7 @@
 
         <service
             android:name=".service.AppBlockerService"
+            android:directBootAware="true"
             android:exported="false"
             android:label="@string/accessibility_label"
             android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE">
@@ -107,7 +115,8 @@
 
         <receiver
             android:name=".service.AdminReceiver"
-            android:description="@string/accessibility_desc"
+            android:directBootAware="true"
+            android:description="@string/admin_desc"
             android:exported="true"
             android:label="@string/app_name"
             android:permission="android.permission.BIND_DEVICE_ADMIN">
@@ -120,14 +129,23 @@
         </receiver>
 
         <receiver
+            android:name=".service.HeartbeatReceiver"
+            android:directBootAware="true"
+            android:exported="false" />
+
+        <receiver
             android:name=".service.RelockReceiver"
             android:exported="false" />
 
         <receiver
             android:name=".service.BootReceiver"
+            android:directBootAware="true"
             android:exported="true">
             <intent-filter>
+                <action android:name="android.intent.action.LOCKED_BOOT_COMPLETED" />
                 <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.QUICKBOOT_POWERON" />
+                <action android:name="com.htc.intent.action.QUICKBOOT_POWERON" />
                 <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
             </intent-filter>
         </receiver>

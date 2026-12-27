@@ -15,6 +15,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.AccessibilityNew
 import androidx.compose.material.icons.rounded.AdminPanelSettings
@@ -28,12 +29,15 @@ import androidx.compose.material.icons.rounded.Healing
 import androidx.compose.material.icons.rounded.HourglassEmpty
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.Lock
+import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.PhoneDisabled
 import androidx.compose.material.icons.rounded.PhoneLocked
+import androidx.compose.material.icons.rounded.PowerSettingsNew
 import androidx.compose.material.icons.rounded.RestartAlt
 import androidx.compose.material.icons.rounded.Shield
 import androidx.compose.material.icons.rounded.Timer
+import androidx.compose.material3.Button
 import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
@@ -50,6 +54,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.elyas.tamarkuz.BuildConfig
 import com.elyas.tamarkuz.data.AppState
+import com.elyas.tamarkuz.security.LockConfig
 import com.elyas.tamarkuz.service.Protection
 import com.elyas.tamarkuz.service.SetupItem
 import com.elyas.tamarkuz.service.SetupStatus
@@ -64,13 +69,14 @@ import com.elyas.tamarkuz.ui.components.Section
 import com.elyas.tamarkuz.ui.components.SegmentedPill
 import com.elyas.tamarkuz.ui.components.SoftCard
 import com.elyas.tamarkuz.ui.components.SoftSwitch
+import com.elyas.tamarkuz.ui.components.SquircleIcon
 import com.elyas.tamarkuz.ui.components.VSpace
 import com.elyas.tamarkuz.ui.theme.Brand
 
 private val minuteOptions = listOf(5, 10, 15, 30)
 
 @Composable
-fun ProtectionScreen(state: AppState, setup: SetupStatus, codeLength: Int, actions: ShellActions, insets: PaddingValues) {
+fun ProtectionScreen(state: AppState, setup: SetupStatus, lock: LockConfig, actions: ShellActions, insets: PaddingValues) {
     LazyColumn(
         Modifier.fillMaxSize(),
         contentPadding = insets.screen(),
@@ -78,6 +84,8 @@ fun ProtectionScreen(state: AppState, setup: SetupStatus, codeLength: Int, actio
     ) {
         item { LargeHeader("ساتنه", "تمرکز داسې ټینګ کړئ چې نه بندیږي او نه حذفیږي.") }
         item { LevelSteps(setup.level) }
+        item { AdminCard(setup.admin) { actions.setup(SetupItem.ADMIN) } }
+        item { PulseCard(setup) }
 
         item {
             Section("۱ · بنسټیزه ساتنه") {
@@ -102,8 +110,10 @@ fun ProtectionScreen(state: AppState, setup: SetupStatus, codeLength: Int, actio
                 if (setup.autostartAvailable) {
                     GroupDivider()
                     GroupRow(
-                        Icons.Rounded.AutoMode, Brand.Magenta, "پخپله پیلېدل",
-                        "ستاسو د تلیفون جوړونکي ځانګړی تنظیم: تمرکز روښانه کړئ",
+                        Icons.Rounded.AutoMode, Brand.Magenta,
+                        if (setup.samsungSleep) "هیڅکله نه ویده کېدونکي اپونه" else "پخپله پیلېدل",
+                        if (setup.samsungSleep) "سامسونګ اپونه له 3 ورځو وروسته ویده کوي. په دې لیست کې + ووهئ او تمرکز زیات کړئ"
+                        else "ستاسو د تلیفون جوړونکي ځانګړی تنظیم: تمرکز روښانه کړئ",
                         onClick = { actions.setup(SetupItem.AUTOSTART) },
                     ) { Chevron() }
                 }
@@ -112,11 +122,6 @@ fun ProtectionScreen(state: AppState, setup: SetupStatus, codeLength: Int, actio
 
         item {
             Section("۲ · سخت حالت") {
-                Step(
-                    Icons.Rounded.AdminPanelSettings, Brand.Violet, "د وسیلې مدیر",
-                    "تر هغه چې دا فعال وي، تمرکز نشي حذف کیدای", setup.admin,
-                ) { actions.setup(SetupItem.ADMIN) }
-                GroupDivider()
                 GroupRow(
                     Icons.Rounded.Gavel, Brand.Magenta, "سخت حالت",
                     "د تمرکز تنظیمات، د حذف کړکۍ او د لاسرسي پاڼه بندوي؛ د هر ډال بندول کوډ غواړي",
@@ -130,7 +135,7 @@ fun ProtectionScreen(state: AppState, setup: SetupStatus, codeLength: Int, actio
             Section("تنظیمات") {
                 Column(Modifier.padding(16.dp)) {
                     Row(verticalAlignment = Alignment.CenterVertically) {
-                        com.elyas.tamarkuz.ui.components.SquircleIcon(Icons.Rounded.Timer, Brand.Sky)
+                        SquircleIcon(Icons.Rounded.Timer, Brand.Sky)
                         HSpace(14.dp)
                         Column {
                             Text("د خلاصون موده (دقیقې)", style = MaterialTheme.typography.titleSmall)
@@ -146,9 +151,10 @@ fun ProtectionScreen(state: AppState, setup: SetupStatus, codeLength: Int, actio
                 }
                 GroupDivider()
                 GroupRow(
-                    Icons.Rounded.Key, Brand.Violet, "ثابت کوډ",
-                    "$codeLength رقمي. د بدلولو لپاره په GitHub کې APP_PASSCODE بدل کړئ او نوی APK جوړ کړئ.",
-                )
+                    Icons.Rounded.Key, Brand.Violet, "قفل او کوډ",
+                    "د کوډ بدلول، د ګوتې نښه، د قفل بڼې · اوس: ${lock.type.label}، ${lock.theme.title}",
+                    onClick = actions::openLockSettings,
+                ) { Chevron() }
                 GroupDivider()
                 GroupRow(Icons.Rounded.Lock, Brand.Slate, "اوس قفل یې کړه", onClick = actions::lockNow) { Chevron() }
             }
@@ -181,6 +187,63 @@ private fun Step(icon: ImageVector, tint: Color, title: String, subtitle: String
     GroupRow(icon, tint, title, subtitle, onClick = if (done) null else onClick) {
         if (done) DoneMark(true)
         else FilledTonalButton(onClick = onClick, contentPadding = PaddingValues(horizontal = 14.dp)) { Text("فعال") }
+    }
+}
+
+/** The administrator role gets its own card: it is the one switch that stops uninstalling, force-stopping and sleeping at once. */
+@Composable
+private fun AdminCard(active: Boolean, onActivate: () -> Unit) {
+    SoftCard(onClick = if (active) null else onActivate) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            SquircleIcon(Icons.Rounded.AdminPanelSettings, if (active) Brand.Mint else Brand.Violet, size = 46.dp)
+            HSpace(14.dp)
+            Column(Modifier.weight(1f)) {
+                Text("د وسیلې سرپرست", style = MaterialTheme.typography.titleMedium)
+                Text(
+                    if (active) "فعال دی. که څوک یې حذف کوي، Android لومړی د سرپرستۍ بندول غواړي."
+                    else "تمرکز سرپرست کړئ، چې حذف، په زوره بندول او ویده کېدل ونشي.",
+                    style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+            if (active) {
+                HSpace(10.dp)
+                DoneMark(true)
+            }
+        }
+        if (!active) {
+            VSpace(12.dp)
+            Button(onClick = onActivate, shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth()) { Text("سرپرستي فعاله کړه") }
+        }
+    }
+}
+
+private fun ago(ms: Long): String {
+    val min = ms / 60_000
+    return when {
+        min < 1 -> "همدا اوس"
+        min < 60 -> "$min دقیقې مخکې"
+        else -> "${min / 60} ساعته مخکې"
+    }
+}
+
+/** Shows that the app is awake, instead of asking its owner to believe it. */
+@Composable
+private fun PulseCard(setup: SetupStatus) {
+    val pulse = setup.pulse
+    if (pulse.lastBeat == 0L) return
+    Section("د ژوند نښه") {
+        GroupRow(
+            Icons.Rounded.MonitorHeart, if (pulse.gapMs == 0L) Brand.Mint else Brand.Amber,
+            if (pulse.gapMs == 0L) "تمرکز ویښ دی" else "تمرکز ${pulse.gapMs / 3_600_000} ساعته غلی و",
+            if (pulse.gapMs == 0L) "وروستۍ کتنه: ${ago(System.currentTimeMillis() - pulse.lastBeat)}"
+            else "تلیفون یې ویده کړی و. لاندې د بیټرۍ او «پخپله پیلېدل» ګامونه وګورئ.",
+        )
+        GroupDivider()
+        GroupRow(
+            Icons.Rounded.PowerSettingsNew, if (pulse.afterReboot) Brand.Mint else Brand.Slate,
+            if (pulse.afterReboot) "له ریسټارټ وروسته پخپله پیل شو" else "د ریسټارټ ازموینه",
+            if (pulse.afterReboot) "تاسو ته د اپ د خلاصولو اړتیا نه وه" else "تلیفون یو ځل بند او روښانه کړئ، بیا دلته وګورئ چې پخپله پیل شو که نه",
+        )
     }
 }
 

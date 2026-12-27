@@ -7,8 +7,8 @@ plugins {
     id("io.github.takahirom.roborazzi")
 }
 
-// The entry code is fixed at build time. Set the APP_PASSCODE secret in GitHub
-// (Settings → Secrets → Actions) to change it; only its hash ends up in the APK.
+// The code that versions up to 1.0.6 had built in. Only an updated phone is asked for
+// it, once, before its owner makes a code of their own; a new install never uses it.
 val passcode: String = System.getenv("APP_PASSCODE")?.takeIf { it.isNotBlank() } ?: "1234"
 require(passcode.all { it.isDigit() } && passcode.length in 4..8) {
     "APP_PASSCODE must be 4-8 digits"
@@ -66,6 +66,8 @@ android {
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
+            // One test class per core pair; each fork loads its own copy of Android.
+            all { it.maxParallelForks = (Runtime.getRuntime().availableProcessors() / 2).coerceAtLeast(1) }
         }
     }
 

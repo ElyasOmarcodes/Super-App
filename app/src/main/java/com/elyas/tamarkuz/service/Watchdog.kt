@@ -1,8 +1,13 @@
 package com.elyas.tamarkuz.service
 
+import android.app.AlarmManager
+import android.app.PendingIntent
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
+import android.content.Intent
 import android.content.pm.PackageManager
+import android.os.SystemClock
 import android.provider.Settings
 import androidx.work.CoroutineWorker
 import androidx.work.ExistingPeriodicWorkPolicy
@@ -20,6 +25,7 @@ import java.util.concurrent.TimeUnit
  */
 object Watchdog {
     private const val WORK = "watchdog"
+    private const val HEARTBEAT_MS = 15 * 60_000L
 
     fun schedule(context: Context) {
         val request = PeriodicWorkRequestBuilder<WatchdogWorker>(15, TimeUnit.MINUTES).build()
@@ -31,8 +37,33 @@ object Watchdog {
     fun canSelfRepair(context: Context) =
         context.checkSelfPermission(android.Manifest.permission.WRITE_SECURE_SETTINGS) == PackageManager.PERMISSION_GRANTED
 
+    /**
+     * Runs even if the process is gone: Android keeps the alarm and starts the app
+     * again to deliver it. Every check pushes it back, so it only ever fires
+     * when the guard service has stopped ticking.
+     */
+    fun armHeartbeat(context: Context, delayMs: Long = HEARTBEAT_MS) {
+        val alarm = context.getSystemService(AlarmManager::class.java) ?: return
+        val pi = PendingIntent.getBroadcast(
+            context, 8, Intent(context, HeartbeatReceiver::class.java),
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
+        )
+        runCatching { alarm.setAndAllowWhileIdle(AlarmManager.ELAPSED_REALTIME_WAKEUP, SystemClock.elapsedRealtime() + delayMs, pi) }
+    }
+
+    fun adminLost(context: Context) = Notifications.shieldOff(
+        context,
+        Notifications.ID_ALERT_ADMIN,
+        "سرپرستي بنده شوه",
+        "تمرکز اوس حذف کېدای شي. د بیا فعالولو لپاره دلته ټک وکړئ.",
+        Protection.adminIntent(context),
+    )
+
     fun check(context: Context) {
         Store.init(context)
+        Health.beat(context)
+        armHeartbeat(context)
+        if (!Store.ready) return
         val state = Store.state.value
         // Device-owner policies first: they do not depend on anything else staying alive.
         runCatching { Protection.sync(context) }
@@ -71,6 +102,12 @@ object Watchdog {
             Notifications.cancel(context, Notifications.ID_ALERT_CALLS)
         }
 
+        if (state.strictMode && !status.admin) {
+            adminLost(context)
+        } else if (status.admin) {
+            Notifications.cancel(context, Notifications.ID_ALERT_ADMIN)
+        }
+
         CallGuardService.sync(context)
     }
 
@@ -81,6 +118,12 @@ object Watchdog {
         val services = current.split(':').filter { it.isNotBlank() && it != me } + me
         Settings.Secure.putString(resolver, Settings.Secure.ENABLED_ACCESSIBILITY_SERVICES, services.joinToString(":"))
         Settings.Secure.putInt(resolver, Settings.Secure.ACCESSIBILITY_ENABLED, 1)
+    }
+}
+
+class HeartbeatReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent) {
+        runCatching { Watchdog.check(context) }
     }
 }
 

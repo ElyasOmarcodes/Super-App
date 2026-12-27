@@ -3,4 +3,5 @@
     <string name="app_name">تمرکز</string>
     <string name="accessibility_label">تمرکز — د اپونو ډال</string>
     <string name="accessibility_desc">دا خدمت ګوري چې کوم اپ پرانیستل کیږي او ټولنیزې رسنۍ ستاسو د تمرکز لپاره بندوي. هیڅ معلومات بهر نه لیږل کیږي.</string>
+    <string name="admin_desc">د تمرکز د حذف او ویده کېدو مخه نیسي.</string>
 </resources>

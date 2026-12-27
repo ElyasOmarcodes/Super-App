@@ -18,8 +18,15 @@ class AdminReceiver : DeviceAdminReceiver() {
         runCatching { Protection.sync(context) }
     }
 
+    /** Android shows this before it lets anyone switch the administrator off. */
     override fun onDisableRequested(context: Context, intent: Intent): CharSequence =
-        "که دا لرې کړئ، تمرکز به نور ستاسو له تمرکز څخه ساتنه ونه کړي."
+        "تمرکز د دې تلیفون سرپرست دی. که سرپرستي بنده کړئ، اپ به حذف کېدای شي، ویده کېدای شي، او نور به ستاسو د تمرکز ساتنه نه کوي. " +
+            "ایا رښتیا یې بندوئ؟"
+
+    /** Raises the alarm directly: at this moment Android still reports the administrator as active. */
+    override fun onDisabled(context: Context, intent: Intent) {
+        if (Protection.releasing) Protection.releasing = false else runCatching { Watchdog.adminLost(context) }
+    }
 }
 
 /** Locks code-mode apps again once their few minutes are up. */
@@ -52,7 +59,8 @@ object Protection {
             .putExtra(DevicePolicyManager.EXTRA_DEVICE_ADMIN, admin(context))
             .putExtra(
                 DevicePolicyManager.EXTRA_ADD_EXPLANATION,
-                "دا اجازه نه پرېږدي چې تمرکز په اسانۍ سره حذف شي.",
+                "د تمرکز د ساتنې لپاره: تر هغه چې دا فعال وي، اپ نه حذف کېږي، په زوره نه بندېږي، او Android یې نه ویده کوي. " +
+                    "تمرکز ستاسو هیڅ معلومات نه ګوري او نه یې پاکوي.",
             )
 
     /** Applies every device-owner policy. Safe to call often; does nothing without device owner. */
@@ -113,8 +121,14 @@ object Protection {
     }
 
     /** Undoes everything, so the app can be uninstalled. Asked for with the code. */
+    /** The owner is taking the shields down from inside the app, so losing the administrator is no alarm. */
+    @Volatile
+    var releasing = false
+
     fun releaseAll(context: Context) {
         val dpm = dpm(context) ?: return
+        releasing = isAdmin(context)
+        Notifications.cancel(context, Notifications.ID_ALERT_ADMIN)
         val admin = admin(context)
         if (isDeviceOwner(context)) {
             val suspended = Store.state.value.suspended

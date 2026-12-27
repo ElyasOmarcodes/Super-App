@@ -24,7 +24,6 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Key
 import androidx.compose.material.icons.rounded.LockOpen
 import androidx.compose.material.icons.rounded.Search
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -47,6 +46,16 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
+import com.elyas.tamarkuz.security.CodeRules
+import androidx.compose.ui.window.DialogProperties
+import androidx.compose.ui.window.Dialog
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.LayoutDirection
+import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Button
 import com.elyas.tamarkuz.data.AppState
 import com.elyas.tamarkuz.data.BlockMode
 import com.elyas.tamarkuz.data.BlockedApp
@@ -121,11 +130,13 @@ fun AppsScreen(state: AppState, installed: Set<String>, actions: ShellActions, i
     }
 
     if (showPicker) {
-        AppPickerDialog(
+        AddAppDialog(
             apps = remember { actions.loadInstalled() }.filter { i -> state.apps.none { i.pkg in it.packages } },
+            blocked = state.apps,
             onDismiss = { showPicker = false },
-            onPick = {
-                actions.addApp(it)
+            onAdd = { app, mode ->
+                actions.addApp(app, mode)
+                filter = 1
                 showPicker = false
             },
         )
@@ -185,6 +196,9 @@ private fun AppRow(
                     if (installedPkg != null) {
                         HSpace(6.dp)
                         Pill("نصب", Brand.Coral)
+                    } else if (app.isCustom) {
+                        HSpace(6.dp)
+                        Pill("نصب ته منتظر", Brand.Amber)
                     }
                 }
                 Text(
@@ -234,45 +248,110 @@ private fun ModeChip(text: String, icon: ImageVector, selected: Boolean, color: 
     }
 }
 
+/** Add from the phone's own apps, or by package name for an app that is not installed yet. */
 @Composable
-private fun AppPickerDialog(apps: List<InstalledApp>, onDismiss: () -> Unit, onPick: (InstalledApp) -> Unit) {
+private fun AddAppDialog(apps: List<InstalledApp>, blocked: List<BlockedApp>, onDismiss: () -> Unit, onAdd: (InstalledApp, BlockMode) -> Unit) {
+    var tab by remember { mutableIntStateOf(0) }
+    var mode by remember { mutableStateOf(BlockMode.ABSOLUTE) }
+    Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        AddAppContent(apps, blocked, tab, { tab = it }, mode, { mode = it }, onDismiss, onAdd)
+    }
+}
+
+@Composable
+fun AddAppContent(
+    apps: List<InstalledApp>,
+    blocked: List<BlockedApp>,
+    tab: Int,
+    onTab: (Int) -> Unit,
+    mode: BlockMode,
+    onMode: (BlockMode) -> Unit,
+    onDismiss: () -> Unit,
+    onAdd: (InstalledApp, BlockMode) -> Unit,
+    initialPackage: String = "",
+) {
+    Surface(Modifier.fillMaxWidth().padding(16.dp), shape = RoundedCornerShape(30.dp), color = MaterialTheme.colorScheme.surface) {
+        Column(Modifier.padding(20.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
+            Text("بند اپ زیاتول", style = MaterialTheme.typography.titleLarge)
+            SegmentedPill(listOf("نصب شوي اپونه", "د پکیج نوم"), tab, onTab)
+            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                ModeChip("مطلق بند", Icons.Rounded.Block, mode == BlockMode.ABSOLUTE, Brand.Coral) { onMode(BlockMode.ABSOLUTE) }
+                ModeChip("د کوډ سره", Icons.Rounded.Key, mode == BlockMode.CODE, Brand.Violet) { onMode(BlockMode.CODE) }
+            }
+            if (tab == 0) InstalledPicker(apps) { onAdd(it, mode) } else PackageForm(blocked, initialPackage) { onAdd(it, mode) }
+            TextButton(onClick = onDismiss, modifier = Modifier.align(Alignment.End)) { Text("لغوه") }
+        }
+    }
+}
+
+@Composable
+private fun PackageForm(blocked: List<BlockedApp>, initial: String, onAdd: (InstalledApp) -> Unit) {
+    var text by remember { mutableStateOf(initial) }
+    var name by remember { mutableStateOf("") }
+    val pkg = CodeRules.parsePackage(text)
+    val already = blocked.firstOrNull { pkg != null && pkg in it.packages }
+    Text(
+        "هغه اپ چې لا نصب نه دی هم زیاتولی شئ. هر وخت چې نصب شي، سمدستي به بند وي.",
+        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+    )
+    CompositionLocalProvider(LocalLayoutDirection provides LayoutDirection.Ltr) {
+        OutlinedTextField(
+            value = text, onValueChange = { text = it },
+            placeholder = { Text("com.example.app") }, singleLine = true,
+            isError = text.isNotBlank() && pkg == null,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false),
+            shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+        )
+    }
+    Text(
+        when {
+            already?.enabled == true -> "«${already.label}» لا له مخکې بند دی."
+            already != null -> "دا «${already.label}» دی. په لیست کې شته، خو بند نه دی."
+            pkg != null -> "سم دی: $pkg"
+            text.isNotBlank() -> "دا سم پکیج نوم نه دی. بڼه یې داسې ده: com.example.app"
+            else -> "د پکیج نوم ولیکئ، یا د Play Store لینک دلته ونښلوئ."
+        },
+        style = MaterialTheme.typography.bodySmall,
+        color = when {
+            already?.enabled == true || (text.isNotBlank() && pkg == null) -> MaterialTheme.colorScheme.tertiary
+            pkg != null -> Brand.Mint
+            else -> MaterialTheme.colorScheme.onSurfaceVariant
+        },
+    )
+    OutlinedTextField(
+        value = name, onValueChange = { name = it },
+        label = { Text("نوم (اختیاري)") }, singleLine = true,
+        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+    )
+    Button(
+        onClick = { pkg?.let { p -> onAdd(InstalledApp(already?.label ?: name.trim().ifBlank { p.substringAfterLast('.') }, p)) } },
+        enabled = pkg != null && already?.enabled != true,
+        shape = RoundedCornerShape(16.dp), modifier = Modifier.fillMaxWidth(),
+    ) { Text("بند یې کړه") }
+}
+
+@Composable
+private fun InstalledPicker(apps: List<InstalledApp>, onPick: (InstalledApp) -> Unit) {
     var query by remember { mutableStateOf("") }
     val shown = apps.filter { query.isBlank() || it.label.contains(query, true) || it.pkg.contains(query, true) }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        shape = RoundedCornerShape(28.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
-        title = { Text("اپ غوره کړئ") },
-        text = {
-            Column {
-                OutlinedTextField(
-                    value = query, onValueChange = { query = it },
-                    placeholder = { Text("لټون…") }, singleLine = true,
-                    shape = RoundedCornerShape(16.dp),
-                    modifier = Modifier.fillMaxWidth(),
-                )
-                VSpace(8.dp)
-                LazyColumn(Modifier.heightIn(max = 380.dp)) {
-                    items(shown, key = { it.pkg }) { app ->
-                        Row(
-                            Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(14.dp))
-                                .clickable { onPick(app) }
-                                .padding(vertical = 8.dp, horizontal = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            AppIcon(app.pkg, app.label, Brand.Violet, size = 38.dp)
-                            HSpace(12.dp)
-                            Column {
-                                Text(app.label, style = MaterialTheme.typography.titleSmall)
-                                Text(app.pkg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                    }
+    SearchField(query) { query = it }
+    LazyColumn(Modifier.heightIn(max = 340.dp)) {
+        items(shown, key = { it.pkg }) { app ->
+            Row(
+                Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable { onPick(app) }
+                    .padding(vertical = 8.dp, horizontal = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                AppIcon(app.pkg, app.label, Brand.Violet, size = 38.dp)
+                HSpace(12.dp)
+                Column {
+                    Text(app.label, style = MaterialTheme.typography.titleSmall)
+                    Text(app.pkg, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
-        },
-        confirmButton = { TextButton(onClick = onDismiss) { Text("بندول") } },
-    )
+        }
+    }
 }

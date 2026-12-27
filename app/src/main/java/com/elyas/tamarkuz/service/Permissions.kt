@@ -24,11 +24,15 @@ data class SetupStatus(
     val hibernationExempt: Boolean = false,
     /** False when this phone has no maker-specific autostart screen. */
     val autostartAvailable: Boolean = false,
+    /** That screen is Samsung's "never sleeping apps" list. */
+    val samsungSleep: Boolean = false,
     val admin: Boolean = false,
     val strict: Boolean = false,
     val deviceOwner: Boolean = false,
     /** The optional ADB grant that lets the watchdog turn accessibility back on. */
     val selfRepair: Boolean = false,
+    /** Proof that the app is awake: when it last checked itself, and whether it came back after the last reboot. */
+    val pulse: Pulse = Pulse(),
 ) {
     val basicDone: Boolean get() = screeningRole && phone && accessibility && notifications && battery && hibernationExempt
     val basicCount: Int get() = listOf(screeningRole, phone, accessibility, notifications, battery, hibernationExempt).count { it }
@@ -36,9 +40,9 @@ data class SetupStatus(
     /** 0 to 100, for the ring on the home screen. */
     val score: Int
         get() {
-            val basic = basicCount / 6f * 50f
-            val strictPart = (if (admin) 10f else 0f) + (if (strict) 15f else 0f)
-            val ownerPart = (if (deviceOwner) 20f else 0f) + (if (selfRepair) 5f else 0f)
+            val basic = basicCount / 6f * 45f
+            val strictPart = (if (admin) 20f else 0f) + (if (strict) 15f else 0f)
+            val ownerPart = (if (deviceOwner) 15f else 0f) + (if (selfRepair) 5f else 0f)
             return (basic + strictPart + ownerPart).toInt().coerceIn(0, 100)
         }
 
@@ -76,10 +80,12 @@ object Permissions {
         hibernationExempt = Build.VERSION.SDK_INT < Build.VERSION_CODES.R ||
             context.packageManager.isAutoRevokeWhitelisted || Protection.isAdmin(context),
         autostartAvailable = Autostart.intent(context) != null,
+        samsungSleep = Autostart.isSamsung(context),
         admin = Protection.isAdmin(context),
         strict = strictMode,
         deviceOwner = Protection.isDeviceOwner(context),
         selfRepair = Watchdog.canSelfRepair(context),
+        pulse = Health.pulse(context),
     )
 
     fun screeningRoleIntent(context: Context): Intent? {
@@ -157,7 +163,15 @@ object Autostart {
         "com.letv.android.letvsafe" to "com.letv.android.letvsafe.AutobootManageActivity",
     )
 
-    fun intent(context: Context): Intent? = screens.asSequence()
+    /** Samsung's documented way into its "never sleeping apps" list (developer.samsung.com/mobile/app-management.html). */
+    private fun samsung() = Intent("com.samsung.android.sm.ACTION_OPEN_CHECKABLE_LISTACTIVITY")
+        .setPackage("com.samsung.android.lool")
+        .putExtra("activity_type", 2)
+        .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+
+    fun isSamsung(context: Context) = runCatching { context.packageManager.resolveActivity(samsung(), 0) != null }.getOrDefault(false)
+
+    fun intent(context: Context): Intent? = if (isSamsung(context)) samsung() else screens.asSequence()
         .map { (pkg, cls) -> Intent().setComponent(ComponentName(pkg, cls)).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK) }
         .firstOrNull { runCatching { context.packageManager.resolveActivity(it, 0) != null }.getOrDefault(false) }
 }
