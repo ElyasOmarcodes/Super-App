@@ -8,6 +8,7 @@ import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
 import com.elyas.tamarkuz.BuildConfig
+import com.elyas.tamarkuz.data.UnlockKey
 import com.elyas.tamarkuz.ui.lock.LockTheme
 import java.security.KeyStore
 import java.security.MessageDigest
@@ -31,10 +32,10 @@ data class LockConfig(
     val legacy: Boolean = false,
     val type: LockType = LockType.PIN,
     val length: Int = 4,
-    val biometric: Boolean = false,
-    val deviceCredential: Boolean = false,
-    /** Turning protections off always takes the code, never a finger. */
-    val codeForSensitive: Boolean = true,
+    /** What opens Tamarkuz itself. The code always does. */
+    val keys: Set<UnlockKey> = setOf(UnlockKey.CODE),
+    /** Turning protections off takes the code, never a finger. */
+    val codeForSensitive: Boolean = false,
     val theme: LockTheme = LockTheme.TAMARKUZ,
     val shuffle: Boolean = false,
     val autoLockMs: Long = 0,
@@ -81,9 +82,15 @@ object Credentials {
             legacy = legacy,
             type = enumOr(prefs.getString("type", null), LockType.PIN),
             length = if (legacy) BuildConfig.PASSCODE_LENGTH else prefs.getInt("length", 4),
-            biometric = prefs.getBoolean("biometric", false),
-            deviceCredential = prefs.getBoolean("device_credential", false),
-            codeForSensitive = prefs.getBoolean("code_for_sensitive", true),
+            keys = buildSet {
+                add(UnlockKey.CODE)
+                // Up to 1.0.8 finger and face were one switch.
+                val both = prefs.getBoolean("biometric", false)
+                if (prefs.getBoolean("finger", both)) add(UnlockKey.FINGER)
+                if (prefs.getBoolean("face", both)) add(UnlockKey.FACE)
+                if (prefs.getBoolean("device_credential", false)) add(UnlockKey.PHONE)
+            },
+            codeForSensitive = prefs.getBoolean("code_for_sensitive", false),
             theme = enumOr(prefs.getString("theme", null), LockTheme.TAMARKUZ),
             shuffle = prefs.getBoolean("shuffle", false),
             autoLockMs = prefs.getLong("auto_lock", 0),
@@ -141,6 +148,8 @@ object Credentials {
             if (locked > 0) return@withContext Verdict.Locked(locked)
             if (runCatching(check).getOrDefault(false)) {
                 prefs.edit().remove("fails").remove("wait").remove("wait_from").remove("wait_boot").commit()
+                // Only the owner knows the code, so whatever fingers the phone has now are fine again.
+                if (DeviceAuth.enrolmentChanged()) DeviceAuth.rememberEnrolment()
                 Verdict.Ok
             } else {
                 val fails = prefs.getInt("fails", 0) + 1
@@ -175,8 +184,15 @@ object Credentials {
     // region options
 
     fun setTheme(theme: LockTheme) = option { putString("theme", theme.name) }
-    fun setBiometric(on: Boolean) = option { putBoolean("biometric", on) }
-    fun setDeviceCredential(on: Boolean) = option { putBoolean("device_credential", on) }
+    fun setKey(key: UnlockKey, on: Boolean) = option {
+        when (key) {
+            UnlockKey.CODE -> Unit
+            UnlockKey.FINGER -> putBoolean("finger", on)
+            UnlockKey.FACE -> putBoolean("face", on)
+            UnlockKey.PHONE -> putBoolean("device_credential", on)
+        }
+    }
+
     fun setCodeForSensitive(on: Boolean) = option { putBoolean("code_for_sensitive", on) }
     fun setShuffle(on: Boolean) = option { putBoolean("shuffle", on) }
     fun setAutoLock(ms: Long) = option { putLong("auto_lock", ms) }

@@ -13,7 +13,9 @@ import androidx.compose.ui.Alignment
 import java.time.LocalDateTime
 import androidx.compose.ui.Modifier
 import com.elyas.tamarkuz.data.AppState
-import com.elyas.tamarkuz.data.BlockMode
+import com.elyas.tamarkuz.data.AppRule
+import com.elyas.tamarkuz.data.Relock
+import com.elyas.tamarkuz.data.UnlockKey
 import com.elyas.tamarkuz.data.BlockedCall
 import com.elyas.tamarkuz.data.InstalledApp
 import com.elyas.tamarkuz.data.PhoneNumbers
@@ -42,8 +44,9 @@ import com.elyas.tamarkuz.ui.lock.LockTheme
 import com.elyas.tamarkuz.ui.lock.SetupActions
 import com.elyas.tamarkuz.ui.lock.SetupFlow
 import com.elyas.tamarkuz.ui.lock.SetupStep
-import com.elyas.tamarkuz.ui.screens.AddAppContent
-import com.elyas.tamarkuz.ui.screens.LockSettingsScreen
+import com.elyas.tamarkuz.ui.screens.AddAppsPage
+import com.elyas.tamarkuz.ui.screens.DesignPage
+import com.elyas.tamarkuz.ui.screens.Route
 import com.elyas.tamarkuz.ui.screens.MainShell
 import com.elyas.tamarkuz.ui.screens.ShellActions
 import com.elyas.tamarkuz.ui.screens.Tab
@@ -81,12 +84,16 @@ class ScreenshotTest {
         callShield = true,
         appShield = true,
         apps = SocialCatalog.defaults.mapIndexed { i, a ->
-            when (a.id) {
-                "youtube" -> a.copy(mode = BlockMode.CODE)
-                "telegram" -> a.copy(mode = BlockMode.CODE)
-                else -> if (i > 14) a.copy(enabled = false) else a
+            when {
+                a.id == "youtube" || a.id == "telegram" -> a.copy(rule = AppRule.TIMED)
+                i > 14 -> a.copy(rule = AppRule.OPEN)
+                else -> a
             }
-        },
+        } + listOf(
+            BlockedApp("custom:gallery", "Gallery", listOf("com.sec.android.gallery3d"), AppRule.LOCK, 0xFFE1306C, keys = setOf(UnlockKey.FINGER)),
+            BlockedApp("custom:bank", "Azizi Bank", listOf("com.example.bank"), AppRule.LOCK, 0xFF2BB673, relock = Relock.MIN1),
+            BlockedApp("custom:notes", "Notes", listOf("com.example.notes"), AppRule.LOCK, 0xFFFF9F0A),
+        ),
         blockedCalls = listOf(
             BlockedCall("+93 72 000 1111", now - 3_600_000, BlockReason.NOT_WHITELISTED),
             BlockedCall("", now - 7_200_000, BlockReason.HIDDEN),
@@ -96,10 +103,13 @@ class ScreenshotTest {
         blockedOpens = 37,
     )
 
-    private val installed = setOf("com.whatsapp", "com.facebook.katana", "com.google.android.youtube", "org.telegram.messenger")
+    private val installed = setOf("com.whatsapp", "com.facebook.katana", "com.google.android.youtube", "org.telegram.messenger", "com.sec.android.gallery3d", "com.example.bank")
 
     private val noop = object : ShellActions {
         override fun selectTab(tab: Tab) = Unit
+        override fun openApps(locked: Boolean) = Unit
+        override fun open(route: Route) = Unit
+        override fun back() = Unit
         override fun lockNow() = Unit
         override fun setCallShield(on: Boolean) = Unit
         override fun setCallMode(mode: CallMode) = Unit
@@ -110,23 +120,25 @@ class ScreenshotTest {
         override fun pickContact(list: PhoneList) = Unit
         override fun clearLog() = Unit
         override fun setAppShield(on: Boolean) = Unit
-        override fun setAppEnabled(id: String, on: Boolean) = Unit
-        override fun setAppMode(id: String, mode: BlockMode) = Unit
-        override fun openUnlocked(app: BlockedApp) = Unit
+        override fun setLockShield(on: Boolean) = Unit
+        override fun setRule(app: BlockedApp, rule: AppRule) = Unit
+        override fun setAppKeys(app: BlockedApp, keys: Set<UnlockKey>?) = Unit
+        override fun setAppRelock(app: BlockedApp, relock: Relock?) = Unit
+        override fun setDefaultKeys(keys: Set<UnlockKey>) = Unit
+        override fun setDefaultRelock(relock: Relock) = Unit
+        override fun openTimed(app: BlockedApp) = Unit
         override fun removeApp(id: String) = Unit
         override fun loadInstalled(): List<InstalledApp> = emptyList()
-        override fun addApp(app: InstalledApp, mode: BlockMode) = Unit
+        override fun addApps(apps: List<InstalledApp>, rule: AppRule) = Unit
+        override fun setUnlockMinutes(min: Int) = Unit
         override fun setup(item: SetupItem) = Unit
         override fun setStrictMode(on: Boolean) = Unit
         override fun setBlockFactoryReset(on: Boolean) = Unit
         override fun setBlockSafeBoot(on: Boolean) = Unit
-        override fun setUnlockMinutes(min: Int) = Unit
         override fun releaseAll() = Unit
-        override fun openLockSettings() = Unit
-        override fun closeLockSettings() = Unit
         override fun changeCode() = Unit
-        override fun setBiometric(on: Boolean) = Unit
-        override fun setDeviceCredential(on: Boolean) = Unit
+        override fun setOwnKey(key: UnlockKey, on: Boolean) = Unit
+        override fun enrol() = Unit
         override fun setCodeForSensitive(on: Boolean) = Unit
         override fun setShuffle(on: Boolean) = Unit
         override fun setAutoLock(ms: Long) = Unit
@@ -137,16 +149,15 @@ class ScreenshotTest {
     private val guide = object : SetupActions {
         override suspend fun createCode(type: LockType, code: String) = "7KQM-3XWP-R9TB"
         override fun recoverySaved() = Unit
-        override fun enableBiometric() = Unit
-        override fun useDeviceCredential(on: Boolean) = Unit
+        override fun setOwnKey(key: UnlockKey, on: Boolean) = Unit
         override fun pickTheme(theme: LockTheme) = Unit
         override fun pickPhoto() = Unit
         override fun activateAdmin() = Unit
         override fun finishSetup() = Unit
     }
 
-    private val config = LockConfig(isSet = true, biometric = true)
-    private val locks = DeviceLocks(biometric = true, credential = true, fingerprint = true, face = true)
+    private val config = LockConfig(isSet = true, keys = setOf(UnlockKey.CODE, UnlockKey.FINGER, UnlockKey.FACE))
+    private val locks = DeviceLocks(finger = true, face = true, credential = true)
     private val refuse: suspend (String) -> EntryReply = { EntryReply(false) }
 
     private val partial = SetupStatus(
@@ -168,11 +179,16 @@ class ScreenshotTest {
         }
     }
 
-    private fun shell(name: String, tab: Tab, setup: SetupStatus = partial, state: AppState = sample, dark: Boolean = false) =
-        shot(name, dark) { MainShell(tab, state, setup, installed, config, noop) }
+    private fun shell(
+        name: String, tab: Tab, setup: SetupStatus = strict, state: AppState = sample, dark: Boolean = false,
+        route: Route? = null, lockedApps: Boolean = false,
+    ) = shot(name, dark) { MainShell(tab, route, lockedApps, state, setup, installed, config, locks, noop) }
+
+    private fun page(name: String, route: Route, setup: SetupStatus = strict, state: AppState = sample, dark: Boolean = false) =
+        shell(name, Tab.SETTINGS, setup, state, dark, route)
 
     private fun lock(theme: LockTheme) = shot("01_lock_${theme.ordinal}_${theme.name.lowercase()}") {
-        LockScreen(config.copy(theme = theme), onSubmit = refuse, initial = "12", onBiometric = {}, onForgot = {})
+        LockScreen(config.copy(theme = theme), onSubmit = refuse, initial = "12", keys = config.keys, onForgot = {})
     }
 
     @Test fun lockTamarkuz() = lock(LockTheme.TAMARKUZ)
@@ -186,11 +202,11 @@ class ScreenshotTest {
     @Test fun lockPaper() = lock(LockTheme.PAPER)
 
     @Test fun lockPattern() = shot("01_lock_pattern") {
-        LockScreen(config.copy(type = LockType.PATTERN, theme = LockTheme.MOUNTAINS), onSubmit = refuse, onBiometric = {}, onForgot = {})
+        LockScreen(config.copy(type = LockType.PATTERN, theme = LockTheme.MOUNTAINS), onSubmit = refuse, keys = config.keys, onForgot = {})
     }
 
     @Test fun lockPassword() = shot("01_lock_password") {
-        LockScreen(config.copy(type = LockType.PASSWORD, theme = LockTheme.GALAXY), onSubmit = refuse, initial = "secret", onBiometric = {}, onForgot = {})
+        LockScreen(config.copy(type = LockType.PASSWORD, theme = LockTheme.GALAXY), onSubmit = refuse, initial = "secret", keys = config.keys, onForgot = {})
     }
 
     @Test fun lockWaiting() = shot("01_lock_waiting") {
@@ -198,7 +214,7 @@ class ScreenshotTest {
     }
 
     @Test @Config(qualifiers = "w800dp-h360dp-land") fun lockLandscape() = shot("01_lock_landscape") {
-        LockScreen(config, onSubmit = refuse, onBiometric = {}, onForgot = {})
+        LockScreen(config, onSubmit = refuse, keys = config.keys, onForgot = {})
     }
 
     private fun setup(name: String, step: SetupStep, admin: Boolean = false) = shot(name) {
@@ -221,55 +237,67 @@ class ScreenshotTest {
 
     @Test fun forgot() = shot("09_forgot") { ForgotScreen(config, refuse, guide::createCode, {}, {}) }
 
-    @Test @Config(qualifiers = "w411dp-h1700dp") fun lockSettings() = shot("10_lock_settings") {
-        LockSettingsScreen(config, locks, noop, PaddingValues(top = 24.dp))
-    }
-
-    @Test fun themePreview() = shot("10_theme_preview") {
-        LockSettingsScreen(config, locks, noop, PaddingValues(), startPreview = LockTheme.GALAXY)
-    }
-
-    @Test @Config(qualifiers = "w411dp-h1900dp") fun protectionWhole() = shell("05_protection_whole", Tab.PROTECTION, strict, sample.copy(strictMode = true))
-
-    @Test fun addByPackage() = shot("11_add_package") {
-        Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-            AddAppContent(emptyList(), sample.apps, 1, {}, BlockMode.ABSOLUTE, {}, {}, { _, _ -> }, initialPackage = "com.example.game")
-        }
-    }
-
     @Test fun home() = shell("02_home", Tab.HOME)
-
+    @Test fun homeTodo() = shell("02_home_todo", Tab.HOME, partial, sample.copy(apps = SocialCatalog.defaults))
     @Test fun homeDark() = shell("02_home_dark", Tab.HOME, fortress, sample.copy(strictMode = true), dark = true)
 
     @Test fun callsWhitelist() = shell("03_calls_whitelist", Tab.CALLS)
-
     @Test fun callsBlacklist() = shell(
         "03_calls_blacklist", Tab.CALLS,
         state = sample.copy(callMode = CallMode.BLACKLIST, blockNonContacts = true),
     )
+    @Test fun callsHistory() = page("03_calls_history", Route.CallHistory)
 
-    @Test fun apps() = shell("04_apps", Tab.APPS)
+    @Test fun appsBlocked() = shell("04_apps_blocked", Tab.APPS)
+    @Test fun appsLocked() = shell("04_apps_locked", Tab.APPS, lockedApps = true)
+    @Test fun appsLockedEmpty() = shell("04_apps_locked_empty", Tab.APPS, partial.copy(accessibility = false), sample.copy(apps = SocialCatalog.defaults), lockedApps = true)
 
-    @Test fun protection() = shell("05_protection", Tab.PROTECTION)
+    @Test @Config(qualifiers = "w411dp-h1400dp") fun appPage() = page("04_app_page", Route.App("custom:gallery"))
+    @Test fun appPageTimed() = page("04_app_page_timed", Route.App("youtube"))
 
-    @Test fun protectionStrict() = shell("05_protection_strict", Tab.PROTECTION, strict, sample.copy(strictMode = true))
+    private val phoneApps = listOf("Azizi Bank" to "com.example.bank", "Calculator" to "com.example.calc", "Chrome" to "com.android.chrome", "Files" to "com.example.files", "Gmail" to "com.google.android.gm", "Messages" to "com.example.sms", "Settings" to "com.android.settings", "YouTube" to "com.google.android.youtube")
+        .map { InstalledApp(it.first, it.second) }
 
-    @Test fun protectionFortressDark() = shell("05_protection_fortress_dark", Tab.PROTECTION, fortress, sample.copy(strictMode = true, blockFactoryReset = true), dark = true)
+    @Test fun addLocked() = shot("04_add_locked") {
+        AddAppsPage(AppRule.LOCK, sample, noop, PaddingValues(top = 24.dp), phoneApps, startPicked = setOf("com.example.sms", "com.android.settings"))
+    }
+
+    @Test fun addByPackage() = shot("04_add_package") {
+        AddAppsPage(AppRule.BLOCK, sample, noop, PaddingValues(top = 24.dp), phoneApps, startTab = 1, startPackage = "com.example.game")
+    }
+
+    @Test fun settings() = shell("05_settings", Tab.SETTINGS, partial)
+    @Test fun settingsDark() = shell("05_settings_dark", Tab.SETTINGS, fortress, sample.copy(strictMode = true), dark = true)
+    @Test @Config(qualifiers = "w411dp-h1100dp") fun codePage() = page("05_page_code", Route.Code)
+    @Test @Config(qualifiers = "w411dp-h1100dp") fun designPage() = page("05_page_design", Route.Design)
+    @Test @Config(qualifiers = "w411dp-h1100dp") fun defaultsPage() = page("05_page_app_defaults", Route.AppDefaults)
+    @Test fun permissionsPage() = page("05_page_permissions", Route.Permissions, partial)
+    @Test fun awakePage() = page("05_page_awake", Route.Awake)
+    @Test fun guardPage() = page("05_page_guard", Route.Guard, partial)
+    @Test fun fortressPage() = page("05_page_fortress", Route.Fortress)
+    @Test fun fortressPageDark() = page("05_page_fortress_dark", Route.Fortress, fortress, dark = true)
+    @Test fun removePage() = page("05_page_remove", Route.Remove)
+
+    @Test fun themePreview() = shot("05_theme_preview") { DesignPage(config, noop, PaddingValues(), startPreview = LockTheme.GALAXY) }
+
+    @Test fun appLock() = shot("06_applock") { gate("Gallery", AppRule.LOCK, config.keys) }
+    @Test fun appLockGalaxy() = shot("06_applock_galaxy") { gate("Gallery", AppRule.LOCK, config.keys, LockTheme.GALAXY) }
+    @Test fun appLockFinger() = shot("06_applock_finger_only") { gate("Azizi Bank", AppRule.LOCK, setOf(UnlockKey.FINGER), LockTheme.MOUNTAINS) }
+    @Test fun appLockFace() = shot("06_applock_face_only") { gate("Azizi Bank", AppRule.LOCK, setOf(UnlockKey.FACE), LockTheme.PIXEL) }
+    @Test fun appLockPhone() = shot("06_applock_phone_only") { gate("Azizi Bank", AppRule.LOCK, setOf(UnlockKey.PHONE), LockTheme.AURORA) }
+    @Test fun blockAbsolute() = shot("06_block_absolute") { gate("WhatsApp", AppRule.BLOCK, config.keys) }
+    @Test fun blockTimed() = shot("07_block_timed") { gate("YouTube", AppRule.TIMED, config.keys, startWithCode = true) }
+
+    @Composable
+    private fun gate(label: String, rule: AppRule, keys: Set<UnlockKey>, theme: LockTheme = LockTheme.TAMARKUZ, startWithCode: Boolean = false) =
+        BlockScreen(label, null, rule, 10, config.copy(theme = theme), keys, onHome = {}, onSubmit = refuse, onPhone = {}, startWithCode = startWithCode)
 
     @Test fun codeSheet() = shot("08_code_sheet") {
         Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {
             Box(Modifier.padding(16.dp)) {
-                CodeSheetContent("سخت حالت بندول", "د تایید لپاره خپل کوډ ولیکئ", config, onSubmit = refuse, onCancel = {})
+                CodeSheetContent("سخت حالت بندول", config, config.keys, onSubmit = refuse, onCancel = {})
             }
         }
-    }
-
-    @Test fun blockAbsolute() = shot("06_block_absolute") {
-        BlockScreen("WhatsApp", BlockMode.ABSOLUTE, 10, config, onHome = {}, onSubmit = refuse)
-    }
-
-    @Test fun blockCode() = shot("07_block_code") {
-        BlockScreen("YouTube", BlockMode.CODE, 10, config, onHome = {}, onSubmit = refuse, startWithCode = true, onBiometric = {})
     }
 
     @Test fun callRules() {

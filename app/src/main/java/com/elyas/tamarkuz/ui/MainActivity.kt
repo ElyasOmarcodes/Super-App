@@ -19,22 +19,21 @@ import androidx.activity.result.contract.ActivityResultContract
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.Crossfade
 import androidx.compose.runtime.getValue
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
-import androidx.compose.foundation.layout.systemBars
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.lifecycleScope
 import kotlinx.coroutines.launch
-import com.elyas.tamarkuz.data.BlockMode
+import com.elyas.tamarkuz.data.AppRule
 import com.elyas.tamarkuz.data.BlockedApp
 import com.elyas.tamarkuz.data.CallMode
 import com.elyas.tamarkuz.data.InstalledApp
 import com.elyas.tamarkuz.data.PhoneEntry
 import com.elyas.tamarkuz.data.PhoneList
+import com.elyas.tamarkuz.data.Relock
 import com.elyas.tamarkuz.data.Store
+import com.elyas.tamarkuz.data.UnlockKey
 import com.elyas.tamarkuz.TamarkuzApp
 import com.elyas.tamarkuz.security.Credentials
 import com.elyas.tamarkuz.security.DeviceAuth
@@ -51,7 +50,7 @@ import com.elyas.tamarkuz.ui.lock.SetupActions
 import com.elyas.tamarkuz.ui.lock.SetupFlow
 import com.elyas.tamarkuz.ui.lock.SetupStep
 import com.elyas.tamarkuz.ui.lock.reply
-import com.elyas.tamarkuz.ui.screens.LockSettingsScreen
+import com.elyas.tamarkuz.ui.screens.Route
 import com.elyas.tamarkuz.service.Autostart
 import com.elyas.tamarkuz.service.CallGuardService
 import com.elyas.tamarkuz.service.Permissions
@@ -67,7 +66,7 @@ import com.elyas.tamarkuz.ui.theme.TamarkuzTheme
 /** A request to prove it is the owner before a protection is relaxed. [sensitive] ones may refuse a finger. */
 private data class CodeRequest(val title: String, val sensitive: Boolean, val onOk: () -> Unit)
 
-private enum class Page { SETUP, FORGOT, LOCK, CHANGE_CODE, LOCK_SETTINGS, SHELL }
+private enum class Page { SETUP, FORGOT, LOCK, CHANGE_CODE, SHELL }
 
 class MainActivity : ComponentActivity(), ShellActions, SetupActions {
 
@@ -83,7 +82,13 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
     private var guide by mutableStateOf<SetupStep?>(null)
     private var forgot by mutableStateOf(false)
     private var changingCode by mutableStateOf(false)
-    private var lockSettings by mutableStateOf(false)
+
+    /** The pages open on top of the current tab, the last one showing. */
+    private var routes by mutableStateOf(emptyList<Route>())
+    private var lockedApps by mutableStateOf(false)
+
+    /** The keys that work right now, after checking the phone's own locks. */
+    private var keys by mutableStateOf(setOf(UnlockKey.CODE))
 
     /** A fresh recovery code is on screen: leaving to write it down must not lose it. */
     private var showingRecovery = false
@@ -118,7 +123,6 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
                 forgot -> Page.FORGOT
                 !unlocked -> Page.LOCK
                 changingCode -> Page.CHANGE_CODE
-                lockSettings -> Page.LOCK_SETTINGS
                 else -> Page.SHELL
             }
             TamarkuzTheme {
@@ -141,8 +145,10 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
                             onSubmit = { code ->
                                 Credentials.verify(code).also { if (it == Verdict.Ok) entered() }.reply()
                             },
+                            keys = keys,
                             initialLockMs = remember { Credentials.lockedFor() },
-                            onBiometric = if (DeviceAuth.usable(config, locks)) ({ biometricEntry() }) else null,
+                            onPhone = ::phoneEntry,
+                            notice = if (keys.size == 1 && config.keys.any { it.isBiometric && locks.has(it) }) FINGERS_CHANGED else null,
                             onForgot = if (config.isSet) ({ forgot = true }) else null,
                         )
                         Page.CHANGE_CODE -> CreateCodeFlow(
@@ -155,22 +161,23 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
                             },
                             onCancel = { changingCode = false },
                         )
-                        Page.LOCK_SETTINGS -> LockSettingsScreen(config, locks, this, WindowInsets.systemBars.asPaddingValues())
-                        Page.SHELL -> MainShell(tab = tab, state = state, setup = status, installed = installed, lock = config, actions = this)
+                        Page.SHELL -> MainShell(
+                            tab = tab, route = routes.lastOrNull(), lockedApps = lockedApps, state = state, setup = status,
+                            installed = installed, lock = config, locks = locks, actions = this,
+                        )
                     }
                 }
                 codeRequest?.let { req ->
-                    val finger = !(req.sensitive && config.codeForSensitive) && DeviceAuth.usable(config, locks)
                     CodeSheet(
                         title = req.title,
-                        subtitle = "د تایید لپاره خپل کوډ ولیکئ",
                         config = config,
+                        keys = keysFor(req),
                         onSubmit = { code ->
                             Credentials.verify(code).also { if (it == Verdict.Ok) approve(req) }.reply()
                         },
                         onCancel = { codeRequest = null },
                         initialLockMs = remember { Credentials.lockedFor() },
-                        onBiometric = if (finger) ({ askPhone(req.title) { approve(req) } }) else null,
+                        onPhone = { askPhone(req.title) { approve(req) } },
                     )
                 }
             }
@@ -187,10 +194,9 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
     override fun onResume() {
         super.onResume()
         refresh()
-        val config = Credentials.config.value
-        if (guide == null && !forgot && !unlocked && !prompting && !prompted && DeviceAuth.usable(config, locks)) {
+        if (guide == null && !forgot && !unlocked && !prompting && !prompted && keys.size > 1) {
             prompted = true
-            window.decorView.post { biometricEntry() }
+            window.decorView.post { phoneEntry() }
         }
     }
 
@@ -203,13 +209,13 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
             // Off to write the recovery code down; losing it would be worse than a few open minutes.
             showingRecovery -> now + RECOVERY_MS
             // Android 10 shows the phone's own lock as a separate screen.
-            prompting -> now + maxOf(autoLock, PROMPT_MS)
+            prompting && Build.VERSION.SDK_INT < Build.VERSION_CODES.R -> now + maxOf(autoLock, PROMPT_MS)
             // Sent into Settings or a picker by the app itself: expected back within minutes.
             now < graceUntil -> maxOf(graceUntil, now + autoLock)
             unlocked -> now + autoLock
             else -> now
         }
-        if (!prompting) prompted = false
+        prompted = false
         if (until > now) lockAt = until else lock()
     }
 
@@ -218,7 +224,7 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
         codeRequest = null
         forgot = false
         changingCode = false
-        lockSettings = false
+        routes = emptyList()
         // Someone who made a code and wandered off mid-guide comes back to a locked app, not an open one.
         if (Credentials.config.value.run { isSet || legacy }) guide = null
         showingRecovery = false
@@ -236,31 +242,36 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
     }
 
     private fun approve(req: CodeRequest) {
+        if (codeRequest !== req) return
         codeRequest = null
+        refreshKeys()
         req.onOk()
     }
 
-    private fun biometricEntry() = askPhone("تمرکز") { unlocked = true }
+    private fun keysFor(req: CodeRequest) =
+        if (req.sensitive && Credentials.config.value.codeForSensitive) setOf(UnlockKey.CODE) else keys
+
+    private fun phoneEntry() = askPhone("تمرکز") { unlocked = true }
 
     private fun askPhone(title: String, onOk: () -> Unit) {
-        val config = Credentials.config.value
-        if (config.biometric && DeviceAuth.enrolmentChanged()) {
-            Credentials.setBiometric(false)
-            toast("په تلیفون کې نوې ګوته ثبت شوې. د خوندیتوب لپاره کوډ ولیکئ او بیا یې فعاله کړئ.")
-            return
-        }
+        if (prompting || isFinishing) return
         prompting = true
-        val shown = DeviceAuth.prompt(this, config, title) { ok ->
+        val shown = DeviceAuth.prompt(this, keys, title) { ok, message ->
             prompting = false
-            if (ok) onOk()
+            if (ok) onOk() else message?.let(::toast)
         }
         if (shown == null) prompting = false
+    }
+
+    private fun refreshKeys() {
+        keys = DeviceAuth.effective(Credentials.config.value.keys, locks)
     }
 
     private fun refresh() {
         status = Permissions.status(this, Store.state.value.strictMode)
         installed = Permissions.installedPackages(this)
         locks = DeviceAuth.available(this)
+        refreshKeys()
         applyPolicies()
     }
 
@@ -274,13 +285,34 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
      * so a weak moment is not enough to undo it. [always] asks even outside strict mode.
      */
     private fun guarded(title: String, always: Boolean = false, sensitive: Boolean = true, action: () -> Unit) {
-        if (always || Store.state.value.strictMode) codeRequest = CodeRequest(title, sensitive, action) else action()
+        if (!always && !Store.state.value.strictMode) {
+            action()
+            return
+        }
+        val request = CodeRequest(title, sensitive, action)
+        codeRequest = request
+        // With a finger or face allowed, ask for it straight away; the code stays on screen behind it.
+        if (keysFor(request).size > 1) window.decorView.post { if (codeRequest === request) askPhone(title) { approve(request) } }
     }
 
     // region ShellActions
 
     override fun selectTab(tab: Tab) {
         this.tab = tab
+        routes = emptyList()
+    }
+
+    override fun openApps(locked: Boolean) {
+        lockedApps = locked
+        selectTab(Tab.APPS)
+    }
+
+    override fun open(route: Route) {
+        routes = routes + route
+    }
+
+    override fun back() {
+        routes = routes.dropLast(1)
     }
 
     override fun lockNow() {
@@ -341,46 +373,71 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
         else guarded("د اپونو ډال بندول") { Store.setAppShield(false); applyPolicies() }
     }
 
-    override fun setAppEnabled(id: String, on: Boolean) {
-        if (on) Store.setAppEnabled(id, true).also { applyPolicies() }
-        else guarded("د اپ خلاصول") { Store.setAppEnabled(id, false); applyPolicies() }
+    override fun setLockShield(on: Boolean) {
+        if (on) Store.setLockShield(true).also { applyPolicies() }
+        else guarded("د اپونو قفل بندول") { Store.setLockShield(false); applyPolicies() }
     }
 
-    override fun setAppMode(id: String, mode: BlockMode) {
-        if (mode == BlockMode.ABSOLUTE) Store.setAppMode(id, mode).also { applyPolicies() }
-        else guarded("د کوډ حالت") { Store.setAppMode(id, mode); applyPolicies() }
+    override fun setRule(app: BlockedApp, rule: AppRule) {
+        if (rule == app.rule) return
+        if (rule != AppRule.OPEN && app.packages.any { it in essentialPackages() }) return toast(ESSENTIAL)
+        val change = {
+            if (rule == AppRule.LOCK) DeviceAuth.watchEnrolment()
+            Store.setRule(app.id, rule)
+            applyPolicies()
+        }
+        if (rule > app.rule) change() else guarded("${app.label}: ${rule.label}") { change() }
     }
 
-    override fun openUnlocked(app: BlockedApp) {
-        guarded("${app.label} خلاصول", always = true, sensitive = false) {
-            Protection.unlock(this, app.id)
-            val pkg = app.packages.firstOrNull { it in installed } ?: return@guarded
-            toast("د ${Store.state.value.unlockMinutes} دقیقو لپاره خلاص شو")
-            packageManager.getLaunchIntentForPackage(pkg)?.let { startActivity(it) }
-        }
+    override fun setAppKeys(app: BlockedApp, keys: Set<UnlockKey>?) = guarded("د ${app.label} کیلي بدلول") {
+        DeviceAuth.watchEnrolment()
+        Store.setKeys(app.id, keys)
     }
 
-    override fun removeApp(id: String) = guarded("د اپ لرې کول") { Store.removeCustomApp(id); applyPolicies() }
-    override fun loadInstalled(): List<InstalledApp> = Permissions.launchableApps(this)
-    override fun addApp(app: InstalledApp, mode: BlockMode) {
-        if (app.pkg in essentialPackages()) {
-            toast("دا اپ د تلیفون د کار لپاره اړین دی، نه بندېږي")
-            return
-        }
-        val known = Store.state.value.apps.firstOrNull { app.pkg in it.packages }
-        if (known != null) {
-            Store.setAppEnabled(known.id, true)
-            Store.setAppMode(known.id, mode)
-        } else {
-            Store.addCustomApp(app, mode)
-        }
+    override fun setAppRelock(app: BlockedApp, relock: Relock?) = guarded("د ${app.label} بیا قفل کېدل") { Store.setRelock(app.id, relock) }
+
+    override fun setDefaultKeys(keys: Set<UnlockKey>) = guarded("د اپونو د کیلیو بدلول") {
+        DeviceAuth.watchEnrolment()
+        Store.setLockKeys(keys)
+    }
+
+    override fun setDefaultRelock(relock: Relock) = guarded("د اپونو بیا قفل کېدل") { Store.setLockRelock(relock) }
+
+    /** The same screen that covers the app asks for the app's own keys. */
+    override fun openTimed(app: BlockedApp) {
+        app.packages.firstOrNull { it in installed }?.let { startActivity(BlockActivity.intent(this, app.id, it)) }
+    }
+
+    override fun removeApp(id: String) = guarded("د اپ لرې کول") {
+        routes = routes - Route.App(id)
+        Store.removeCustomApp(id)
         applyPolicies()
-        toast(if (app.pkg in installed) "${app.label} بند شو" else "${app.label} به له نصبېدو سره سم بند وي")
+    }
+
+    override fun loadInstalled(): List<InstalledApp> = Permissions.launchableApps(this)
+
+    override fun addApps(apps: List<InstalledApp>, rule: AppRule) {
+        val essential = essentialPackages()
+        val (refused, fine) = apps.partition { it.pkg in essential }
+        if (refused.isNotEmpty()) toast(ESSENTIAL)
+        if (fine.isEmpty()) return
+        val current = Store.state.value.apps
+        val loosens = fine.any { app -> (current.firstOrNull { app.pkg in it.packages }?.rule ?: AppRule.OPEN) > rule }
+        val add = {
+            if (rule == AppRule.LOCK) DeviceAuth.watchEnrolment()
+            fine.forEach { Store.putApp(it, rule) }
+            applyPolicies()
+            back()
+            if (refused.isEmpty()) toast(if (rule == AppRule.LOCK) "${fine.size} اپ قفل شو" else "${fine.size} اپ بند شو")
+        }
+        if (loosens) guarded("له بند څخه قفل ته تګ") { add() } else add()
     }
 
     /** Blocking any of these would lock the owner out of the phone, or silence emergency calls. */
     private fun essentialPackages(): Set<String> = setOfNotNull(
         packageName, "android", "com.android.systemui",
+        // The screens an incoming or emergency call is answered on.
+        "com.android.server.telecom", "com.android.incallui", "com.samsung.android.incallui",
         packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)?.activityInfo?.packageName,
         getSystemService(TelecomManager::class.java)?.defaultDialerPackage,
         Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/'),
@@ -410,7 +467,7 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
         }
         if (!status.accessibility) {
             toast("لومړی د لاسرسي خدمت فعال کړئ")
-            tab = Tab.PROTECTION
+            open(Route.Permissions)
             return
         }
         Store.setStrictMode(true)
@@ -441,26 +498,23 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
         }
     }
 
-    override fun openLockSettings() {
-        lockSettings = true
-    }
-
-    override fun closeLockSettings() {
-        lockSettings = false
-    }
-
     override fun changeCode() = guarded("د کوډ بدلول", always = true) { changingCode = true }
 
-    override fun setBiometric(on: Boolean) = when {
-        !on -> Credentials.setBiometric(false)
-        locks.biometricNotEnrolled -> enrol()
-        else -> guarded("د ګوتې نښه فعالول", always = true) { switchOnBiometric() }
+    override fun setOwnKey(key: UnlockKey, on: Boolean) {
+        when {
+            !on -> Credentials.setKey(key, false).also { refreshKeys() }
+            locks.notEnrolled(key) -> enrol()
+            !locks.has(key) -> toast("لومړی په تلیفون کې د سکرین قفل جوړ کړئ")
+            // During the first-run guide the owner has only just made the code.
+            guide != null -> addOwnKey(key)
+            else -> guarded("${key.label} فعالول", always = true) { addOwnKey(key) }
+        }
     }
 
-    override fun setDeviceCredential(on: Boolean) = when {
-        !on -> Credentials.setDeviceCredential(false)
-        !locks.credential -> toast("لومړی په تلیفون کې د سکرین قفل جوړ کړئ")
-        else -> guarded("د تلیفون د قفل فعالول", always = true) { Credentials.setDeviceCredential(true) }
+    private fun addOwnKey(key: UnlockKey) {
+        if (key.isBiometric) DeviceAuth.watchEnrolment()
+        Credentials.setKey(key, true)
+        refreshKeys()
     }
 
     override fun setCodeForSensitive(on: Boolean) {
@@ -491,16 +545,6 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
         showingRecovery = false
     }
 
-    override fun enableBiometric() {
-        when {
-            locks.biometricNotEnrolled -> enrol()
-            Credentials.config.value.biometric -> Credentials.setBiometric(false)
-            else -> switchOnBiometric()
-        }
-    }
-
-    override fun useDeviceCredential(on: Boolean) = Credentials.setDeviceCredential(on)
-
     override fun pickTheme(theme: LockTheme) = Credentials.setTheme(theme)
 
     override fun activateAdmin() = setup(SetupItem.ADMIN)
@@ -512,12 +556,7 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
 
     // endregion
 
-    private fun switchOnBiometric() {
-        DeviceAuth.rememberEnrolment()
-        Credentials.setBiometric(true)
-    }
-
-    private fun enrol() {
+    override fun enrol() {
         trip()
         safeStart(
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) Intent(Settings.ACTION_BIOMETRIC_ENROLL)
@@ -557,6 +596,8 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
     private fun toast(text: String) = Toast.makeText(this, text, Toast.LENGTH_LONG).show()
 
     private companion object {
+        const val ESSENTIAL = "دا اپ د تلیفون د کار لپاره اړین دی، پرې لاس مه وهئ"
+        const val FINGERS_CHANGED = "د تلیفون په ګوتو یا مخ کې بدلون راغلی. یو ځل خپل کوډ ولیکئ."
         const val TRIP_MS = 3 * 60_000L
         const val PROMPT_MS = 60_000L
         const val RECOVERY_MS = 10 * 60_000L

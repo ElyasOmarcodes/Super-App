@@ -8,6 +8,12 @@ import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.RowScope
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import com.elyas.tamarkuz.ui.components.NeedCard
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
@@ -20,10 +26,7 @@ import androidx.compose.material.icons.rounded.AppBlocking
 import androidx.compose.material.icons.rounded.FormatQuote
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Lock
-import androidx.compose.material.icons.rounded.PhoneDisabled
 import androidx.compose.material.icons.rounded.PhoneLocked
-import androidx.compose.material.icons.rounded.RocketLaunch
-import androidx.compose.material.icons.rounded.VerifiedUser
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
@@ -31,6 +34,8 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -40,10 +45,6 @@ import androidx.compose.ui.unit.sp
 import com.elyas.tamarkuz.data.AppState
 import com.elyas.tamarkuz.data.CallMode
 import com.elyas.tamarkuz.service.SetupStatus
-import com.elyas.tamarkuz.ui.components.Chevron
-import com.elyas.tamarkuz.ui.components.GroupDivider
-import com.elyas.tamarkuz.ui.components.Section
-import com.elyas.tamarkuz.ui.components.GroupRow
 import com.elyas.tamarkuz.ui.components.HSpace
 import com.elyas.tamarkuz.ui.components.IconBubble
 import com.elyas.tamarkuz.ui.components.ProgressRing
@@ -86,34 +87,8 @@ fun HomeScreen(state: AppState, setup: SetupStatus, actions: ShellActions, inset
     ) {
         item { Header(actions) }
         item { Hero(state, setup) }
-        item { Stats(state) }
-        item {
-            Section("ډالونه") {
-                GroupRow(
-                    Icons.Rounded.PhoneLocked, Brand.Violet, "د زنګونو ډال",
-                    when (state.callMode) {
-                        CallMode.WHITELIST -> "سپین لیست: یوازې ${state.whitelist.size} کسان زنګ وهلای شي"
-                        CallMode.BLACKLIST -> "تور لیست: ${state.blacklist.size} کسان بند دي" +
-                            if (state.blockNonContacts) " · ناثبت هم" else ""
-                    },
-                    onClick = { actions.selectTab(Tab.CALLS) },
-                ) { SoftSwitch(state.callShield, actions::setCallShield) }
-                GroupDivider()
-                GroupRow(
-                    Icons.Rounded.AppBlocking, Brand.Coral, "د ټولنیزو رسنیو ډال",
-                    "${state.apps.count { it.enabled }} اپونه بند دي",
-                    onClick = { actions.selectTab(Tab.APPS) },
-                ) { SoftSwitch(state.appShield, actions::setAppShield) }
-                GroupDivider()
-                GroupRow(
-                    Icons.Rounded.Gavel, Brand.Magenta, "سخت حالت",
-                    if (state.strictMode) "تنظیمات او حذف ساتل کیږي" else "د تنظیماتو او حذف مخه ونیسئ",
-                ) { SoftSwitch(state.strictMode, actions::setStrictMode) }
-            }
-        }
-        if (setup.level < 3) {
-            item { NextStep(setup) { actions.selectTab(Tab.PROTECTION) } }
-        }
+        nextStep(setup)?.let { step -> item { NextStep(step) { actions.open(step.route) } } }
+        item { Tiles(state, setup, actions) }
         item { Quote() }
     }
 }
@@ -150,13 +125,11 @@ private fun Hero(state: AppState, setup: SetupStatus) {
             .clip(RoundedCornerShape(32.dp))
             .background(Brand.gradient)
     ) {
+        // Drawn behind, so it does not stretch the card.
         Box(
-            Modifier
-                .align(Alignment.TopEnd)
-                .padding(top = 0.dp)
-                .size(190.dp)
-                .clip(CircleShape)
-                .background(Color.White.copy(alpha = 0.08f))
+            Modifier.matchParentSize().drawBehind {
+                drawCircle(Color.White.copy(alpha = 0.08f), radius = 95.dp.toPx(), center = Offset(95.dp.toPx(), size.height * 0.45f))
+            }
         )
         Row(Modifier.padding(20.dp), verticalAlignment = Alignment.CenterVertically) {
             ProgressRing(setup.score / 100f, size = 104.dp, stroke = 10.dp, track = Color.White.copy(alpha = 0.22f)) {
@@ -192,50 +165,65 @@ private fun Hero(state: AppState, setup: SetupStatus) {
     }
 }
 
+/** The four things Tamarkuz does, each with its state and its own switch. */
 @Composable
-private fun Stats(state: AppState) {
-    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-        StatTile(Modifier.weight(1f), Icons.Rounded.PhoneDisabled, Brand.Violet, state.blockedCalls.size.toString(), "بند زنګونه")
-        StatTile(Modifier.weight(1f), Icons.Rounded.AppBlocking, Brand.Coral, state.blockedOpens.toString(), "مخنیول شوي")
-        val list = if (state.callMode == CallMode.WHITELIST) state.whitelist else state.blacklist
-        StatTile(
-            Modifier.weight(1f), Icons.Rounded.VerifiedUser,
-            if (state.callMode == CallMode.WHITELIST) Brand.Mint else Color(0xFF3A3A48),
-            list.size.toString(),
-            if (state.callMode == CallMode.WHITELIST) "سپین لیست" else "تور لیست",
-        )
-    }
-}
-
-@Composable
-private fun StatTile(modifier: Modifier, icon: ImageVector, tint: Color, value: String, label: String) {
-    SoftCard(modifier, padding = 14.dp) {
-        IconBubble(icon, tint, size = 36.dp)
-        VSpace(10.dp)
-        Text(value, style = MaterialTheme.typography.headlineSmall)
-        Text(label, style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-    }
-}
-
-@Composable
-private fun NextStep(setup: SetupStatus, onClick: () -> Unit) {
-    val (title, text) = when {
-        !setup.basicDone -> "لومړنی تنظیم بشپړ کړئ" to "${setup.basicCount} له 6 ګامونو بشپړ دي. پاتې یې د ساتنې په پاڼه کې دي."
-        setup.level < 2 -> "سخت حالت فعال کړئ" to "د تنظیماتو او حذف مخه ونیسئ، چې تمرکز هیڅکله بند نه شي."
-        else -> "کلا جوړه کړئ" to "د کمپیوټر سره یو ځل: بیا Android پخپله د حذف مخه نیسي."
-    }
-    SoftCard(onClick = onClick) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            IconBubble(Icons.Rounded.RocketLaunch, Brand.Amber)
-            HSpace(14.dp)
-            Column(Modifier.weight(1f)) {
-                Text(title, style = MaterialTheme.typography.titleSmall)
-                Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            Chevron()
+private fun Tiles(state: AppState, setup: SetupStatus, actions: ShellActions) {
+    Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+        Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            HomeTile(
+                Icons.Rounded.PhoneLocked, Brand.Violet, "زنګونه",
+                if (state.callMode == CallMode.WHITELIST) "یوازې ${state.whitelist.size} کسان" else "${state.blacklist.size} کسان بند",
+                "${state.blockedCalls.size} زنګونه بند شوي", state.callShield, actions::setCallShield,
+            ) { actions.selectTab(Tab.CALLS) }
+            HomeTile(
+                Icons.Rounded.AppBlocking, Brand.Coral, "بند اپونه", "${state.blocked.size} اپونه",
+                "${state.blockedOpens} ځله مخنیوی", state.appShield, actions::setAppShield,
+            ) { actions.openApps(false) }
+        }
+        Row(Modifier.height(IntrinsicSize.Max), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            HomeTile(
+                Icons.Rounded.Lock, Brand.Sky, "قفل اپونه",
+                if (state.locked.isEmpty()) "لا هیڅ" else "${state.locked.size} اپونه",
+                if (state.locked.isEmpty()) "شخصي اپونه قفل کړئ" else keysText(state.lockKeys), state.lockShield, actions::setLockShield,
+            ) { actions.openApps(true) }
+            HomeTile(
+                Icons.Rounded.Gavel, Brand.Magenta, "سخت حالت", if (state.strictMode) "فعال" else "بند",
+                "د حذف او بندولو مخنیوی", state.strictMode, actions::setStrictMode,
+            ) { actions.open(Route.Guard) }
         }
     }
 }
+
+@Composable
+private fun RowScope.HomeTile(
+    icon: ImageVector, tint: Color, title: String, value: String, note: String,
+    on: Boolean, onSwitch: (Boolean) -> Unit, onClick: () -> Unit,
+) {
+    SoftCard(Modifier.weight(1f).fillMaxHeight(), onClick = onClick, padding = 14.dp) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            IconBubble(icon, if (on) tint else Brand.Slate, size = 40.dp)
+            Spacer(Modifier.weight(1f))
+            SoftSwitch(on, onSwitch)
+        }
+        VSpace(10.dp)
+        Text(title, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value, style = MaterialTheme.typography.titleMedium)
+        Text(note, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+    }
+}
+
+private class Todo(val title: String, val text: String, val route: Route)
+
+/** The single most useful thing left to do, or null when the phone is well guarded. The fortress is optional and not nagged about. */
+private fun nextStep(setup: SetupStatus): Todo? = when {
+    setup.permissionsMissing > 0 -> Todo(if (setup.permissionsMissing == 1) "یوه اجازه پاتې ده" else "${setup.permissionsMissing} اجازې پاتې دي", "بې له دې ځینې ډالونه کار نه کوي.", Route.Permissions)
+    !setup.battery || !setup.hibernationExempt -> Todo("تلیفون تمرکز ویده کولی شي", "په دوو ټکونو یې مخه ونیسئ.", Route.Awake)
+    !setup.admin -> Todo("د وسیلې سرپرست فعال کړئ", "چې تمرکز حذف یا په زوره بند نه شي.", Route.Guard)
+    else -> null
+}
+
+@Composable
+private fun NextStep(step: Todo, onClick: () -> Unit) = NeedCard(step.title, step.text, "جوړ یې کړه", onClick)
 
 @Composable
 private fun Quote() {

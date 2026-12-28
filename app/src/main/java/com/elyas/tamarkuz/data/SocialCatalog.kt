@@ -32,5 +32,5 @@ object SocialCatalog {
     )
 
     private fun app(id: String, label: String, color: Long, vararg packages: String) =
-        BlockedApp(id, label, packages.toList(), BlockMode.ABSOLUTE, enabled = true, color = color)
+        BlockedApp(id, label, packages.toList(), AppRule.BLOCK, color = color)
 }

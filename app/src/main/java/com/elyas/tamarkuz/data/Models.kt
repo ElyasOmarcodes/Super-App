@@ -1,6 +1,36 @@
 package com.elyas.tamarkuz.data
 
-enum class BlockMode { ABSOLUTE, CODE }
+/**
+ * What happens when an app is opened, from the most relaxed to the strictest.
+ * Every app has exactly one rule, so nothing can be "locked" and "blocked" at once.
+ */
+enum class AppRule(val label: String) {
+    OPEN("خلاص"),
+    /** App lock: opens every time, once its owner has proved who they are. */
+    LOCK("قفل"),
+    /** Opens for a few minutes, then closes again. */
+    TIMED("د وخت سره"),
+    BLOCK("مطلق بند"),
+}
+
+/** The ways to prove it is the owner. */
+enum class UnlockKey(val label: String) {
+    CODE("د تمرکز کوډ"),
+    FINGER("د ګوتې نښه"),
+    FACE("د مخ پېژندنه"),
+    PHONE("د تلیفون خپل قفل"),
+    ;
+
+    val isBiometric: Boolean get() = this == FINGER || this == FACE
+}
+
+/** When a locked app asks again after it has been left. */
+enum class Relock(val label: String, val ms: Long) {
+    NOW("سمدستي", 0),
+    MIN1("1 دقیقه", 60_000),
+    MIN5("5 دقیقې", 300_000),
+    SCREEN_OFF("د سکرین بندېدو سره", Long.MAX_VALUE),
+}
 
 /** Whitelist: only listed numbers ring. Blacklist: everyone rings except listed numbers. */
 enum class CallMode { WHITELIST, BLACKLIST }
@@ -13,9 +43,11 @@ data class BlockedApp(
     val id: String,
     val label: String,
     val packages: List<String>,
-    val mode: BlockMode,
-    val enabled: Boolean,
+    val rule: AppRule,
     val color: Long,
+    /** This app's own keys, or null to follow the general choice. */
+    val keys: Set<UnlockKey>? = null,
+    val relock: Relock? = null,
 ) {
     val isCustom: Boolean get() = id.startsWith(CUSTOM_PREFIX)
 
@@ -42,7 +74,12 @@ data class AppState(
     val blockNonContacts: Boolean = false,
     /** Blacklist mode: also reject withheld numbers. Whitelist mode always rejects them. */
     val blockHidden: Boolean = true,
+    /** Switches timed and blocked apps. */
     val appShield: Boolean = true,
+    /** Switches the app lock. */
+    val lockShield: Boolean = true,
+    val lockKeys: Set<UnlockKey> = setOf(UnlockKey.CODE, UnlockKey.FINGER, UnlockKey.FACE),
+    val lockRelock: Relock = Relock.NOW,
     val apps: List<BlockedApp> = emptyList(),
     val unlockMinutes: Int = 10,
     /** Strict mode guards Settings and the uninstaller, and asks for the code before any shield is relaxed. */
@@ -56,7 +93,23 @@ data class AppState(
     /** Packages this app suspended as device owner, so it knows what to release. */
     val suspended: Set<String> = emptySet(),
 ) {
-    fun appFor(pkg: String): BlockedApp? = apps.firstOrNull { it.enabled && pkg in it.packages }
+    val blocked: List<BlockedApp> get() = apps.filter { it.rule == AppRule.BLOCK || it.rule == AppRule.TIMED }
+    val locked: List<BlockedApp> get() = apps.filter { it.rule == AppRule.LOCK }
+
+    /** The app whose rule is in force for [pkg], or null when it may simply open. */
+    fun appFor(pkg: String): BlockedApp? = apps.firstOrNull { pkg in it.packages }?.takeIf {
+        when (it.rule) {
+            AppRule.OPEN -> false
+            AppRule.LOCK -> lockShield
+            AppRule.TIMED, AppRule.BLOCK -> appShield
+        }
+    }
+
+    /** Whether any rule depends on seeing which app is opened. */
+    val watchesApps: Boolean get() = (appShield && blocked.isNotEmpty()) || (lockShield && locked.isNotEmpty())
+
+    fun keysFor(app: BlockedApp) = app.keys ?: lockKeys
+    fun relockFor(app: BlockedApp) = app.relock ?: lockRelock
 
     fun list(which: PhoneList) = if (which == PhoneList.WHITE) whitelist else blacklist
 }

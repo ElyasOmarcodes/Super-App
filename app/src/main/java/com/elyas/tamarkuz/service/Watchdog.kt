@@ -69,7 +69,7 @@ object Watchdog {
         runCatching { Protection.sync(context) }
 
         var status = Permissions.status(context, state.strictMode)
-        val needsAccessibility = state.appShield || state.strictMode
+        val needsAccessibility = state.watchesApps || state.strictMode
 
         if (needsAccessibility && !status.accessibility && canSelfRepair(context)) {
             runCatching { enableAccessibility(context) }

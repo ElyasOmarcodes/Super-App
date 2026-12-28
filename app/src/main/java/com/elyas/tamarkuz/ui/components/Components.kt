@@ -57,6 +57,15 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawBehind
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.imePadding
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.material.icons.automirrored.rounded.ArrowBack
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material.icons.rounded.WarningAmber
+import androidx.compose.material3.Button
+import androidx.compose.material3.IconButton
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.geometry.Offset
@@ -478,3 +487,77 @@ fun HSpace(w: Dp) = Spacer(Modifier.width(w))
 
 @Composable
 fun VSpace(h: Dp) = Spacer(Modifier.height(h))
+
+// region pages
+
+/** A page below a tab: a way back, a title, one sentence saying what it is for, then its groups. */
+@Composable
+fun SubPage(
+    title: String,
+    subtitle: String?,
+    insets: PaddingValues,
+    onBack: () -> Unit,
+    footer: @Composable (() -> Unit)? = null,
+    content: LazyListScope.() -> Unit,
+) {
+    AuroraBackground(Modifier.fillMaxSize()) {
+        Column(Modifier.fillMaxSize().padding(top = insets.calculateTopPadding()).imePadding()) {
+            Row(Modifier.fillMaxWidth().padding(horizontal = 6.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onBack) { Icon(Icons.AutoMirrored.Rounded.ArrowBack, contentDescription = "شاته") }
+                HSpace(2.dp)
+                Text(title, style = MaterialTheme.typography.titleLarge)
+            }
+            LazyColumn(
+                Modifier.weight(1f).fillMaxWidth(),
+                contentPadding = PaddingValues(16.dp, 0.dp, 16.dp, (if (footer == null) insets.calculateBottomPadding() else 0.dp) + 24.dp),
+                verticalArrangement = Arrangement.spacedBy(14.dp),
+            ) {
+                if (subtitle != null) item {
+                    Text(
+                        subtitle, style = MaterialTheme.typography.bodyMedium, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.padding(horizontal = 8.dp),
+                    )
+                }
+                content()
+            }
+            if (footer != null) {
+                Box(Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = insets.calculateBottomPadding() + 12.dp)) { footer() }
+            }
+        }
+    }
+}
+
+/** One of several choices, the chosen one ticked. */
+@Composable
+fun ChoiceRow(icon: ImageVector, tint: Color, title: String, subtitle: String?, selected: Boolean, onClick: () -> Unit) {
+    GroupRow(icon, tint, title, subtitle, onClick = onClick) {
+        Icon(
+            if (selected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+            contentDescription = if (selected) "ټاکل شوی" else null,
+            tint = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.outline,
+            modifier = Modifier.size(25.dp),
+        )
+    }
+}
+
+/** Something needs doing before this screen can work; one tap goes there. */
+@Composable
+fun NeedCard(title: String, text: String, button: String, onClick: () -> Unit) {
+    val shape = RoundedCornerShape(22.dp)
+    Row(
+        Modifier.fillMaxWidth().clip(shape).background(Brand.Amber.copy(alpha = 0.14f)).border(1.dp, Brand.Amber.copy(alpha = 0.45f), shape)
+            .clickable(onClick = onClick).padding(14.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        Icon(Icons.Rounded.WarningAmber, contentDescription = null, tint = Brand.Amber, modifier = Modifier.size(28.dp))
+        HSpace(12.dp)
+        Column(Modifier.weight(1f)) {
+            Text(title, style = MaterialTheme.typography.titleSmall)
+            Text(text, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        HSpace(10.dp)
+        Button(onClick = onClick, contentPadding = PaddingValues(horizontal = 16.dp)) { Text(button) }
+    }
+}
+
+// endregion

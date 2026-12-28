@@ -23,6 +23,7 @@ import androidx.compose.material.icons.rounded.AppBlocking
 import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.rounded.Dialpad
+import androidx.compose.material.icons.rounded.Face
 import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Gesture
 import androidx.compose.material.icons.rounded.Key
@@ -30,6 +31,7 @@ import androidx.compose.material.icons.rounded.Password
 import androidx.compose.material.icons.rounded.PhoneLocked
 import androidx.compose.material.icons.rounded.RadioButtonUnchecked
 import androidx.compose.material.icons.rounded.SelfImprovement
+import androidx.compose.material.icons.rounded.Smartphone
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
@@ -60,6 +62,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.LayoutDirection
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import com.elyas.tamarkuz.data.UnlockKey
 import com.elyas.tamarkuz.security.CodeRules
 import com.elyas.tamarkuz.security.DeviceLocks
 import com.elyas.tamarkuz.security.LockConfig
@@ -74,8 +77,7 @@ interface SetupActions {
     suspend fun createCode(type: LockType, code: String): String
     /** The owner has written the recovery code down. */
     fun recoverySaved()
-    fun enableBiometric()
-    fun useDeviceCredential(on: Boolean)
+    fun setOwnKey(key: UnlockKey, on: Boolean)
     fun pickTheme(theme: LockTheme)
     fun pickPhoto()
     fun activateAdmin()
@@ -94,7 +96,7 @@ fun SetupFlow(
     actions: SetupActions,
 ) {
     var step by remember { mutableStateOf(start) }
-    val steps = SetupStep.entries.filter { it != SetupStep.UNLOCK || locks.biometric || locks.biometricNotEnrolled || locks.credential }
+    val steps = SetupStep.entries.filter { it != SetupStep.UNLOCK || (UnlockKey.entries - UnlockKey.CODE).any { k -> locks.has(k) || locks.notEnrolled(k) } }
     fun next() {
         val i = steps.indexOf(step)
         if (i == steps.lastIndex) actions.finishSetup() else step = steps[i + 1]
@@ -163,6 +165,7 @@ private fun WelcomeStep(onNext: () -> Unit) {
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
             Choice(theme, Icons.Rounded.PhoneLocked, "ناببره زنګونه نه", "یوازې هغه څوک چې تاسو یې غواړئ")
             Choice(theme, Icons.Rounded.AppBlocking, "ټولنیزې رسنۍ نه", "بند اپونه، حتی که وروسته نصب شي")
+            Choice(theme, Icons.Rounded.Fingerprint, "د اپونو قفل", "شخصي اپونه یوازې ستاسو په ګوته، مخ یا کوډ خلاصېږي")
             Choice(theme, Icons.Rounded.AdminPanelSettings, "ټینګه ساتنه", "نه پخپله ویده کېږي، نه په اسانۍ حذفېږي")
         }
         VSpace(26.dp)
@@ -319,19 +322,17 @@ private fun UnlockStep(config: LockConfig, locks: DeviceLocks, actions: SetupAct
     LockFrame(theme, config.photoVersion) { _, _ ->
         Heading(theme, Icons.Rounded.Fingerprint, "چټک خلاصول", "سربېره پر کوډ، د تلیفون خپل قفلونه هم کارولی شئ.")
         Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
-            if (locks.biometric || locks.biometricNotEnrolled) {
+            for (key in listOf(UnlockKey.FINGER, UnlockKey.FACE, UnlockKey.PHONE)) {
+                if (!locks.has(key) && !locks.notEnrolled(key)) continue
+                val on = key in config.keys && locks.has(key)
                 Choice(
-                    theme, Icons.Rounded.Fingerprint, biometricName(locks),
-                    if (locks.biometricNotEnrolled) "لا ثبت نه دی — ټک وکړئ چې ثبت یې کړئ" else "په یوه لمس خلاصېږي",
-                    selected = config.biometric, trailing = { Mark(config.biometric) }, onClick = actions::enableBiometric,
-                )
-            }
-            if (locks.credential) {
-                Choice(
-                    theme, Icons.Rounded.PhoneLocked, "د تلیفون خپل قفل",
-                    "هماغه نقشه، شمېره یا پټنوم چې تلیفون پرې خلاصوئ. پام: هر څوک چې هغه پېژني، تمرکز هم خلاصولی شي.",
-                    selected = config.deviceCredential, trailing = { Mark(config.deviceCredential) },
-                    onClick = { actions.useDeviceCredential(!config.deviceCredential) },
+                    theme, keyIcon(key), key.label,
+                    when {
+                        locks.notEnrolled(key) -> "لا ثبت نه دی — ټک وکړئ چې ثبت یې کړئ"
+                        key == UnlockKey.PHONE -> "پام: هر څوک چې د تلیفون کوډ پېژني، تمرکز هم خلاصولی شي"
+                        else -> "په یوه شېبه کې خلاصېږي"
+                    },
+                    selected = on, trailing = { Mark(on) }, onClick = { actions.setOwnKey(key, !on) },
                 )
             }
         }
@@ -340,10 +341,11 @@ private fun UnlockStep(config: LockConfig, locks: DeviceLocks, actions: SetupAct
     }
 }
 
-fun biometricName(locks: DeviceLocks) = when {
-    locks.face && !locks.fingerprint -> "د مخ پېژندنه"
-    locks.face -> "د ګوتې نښه یا مخ"
-    else -> "د ګوتې نښه"
+fun keyIcon(key: UnlockKey): ImageVector = when (key) {
+    UnlockKey.CODE -> Icons.Rounded.Dialpad
+    UnlockKey.FINGER -> Icons.Rounded.Fingerprint
+    UnlockKey.FACE -> Icons.Rounded.Face
+    UnlockKey.PHONE -> Icons.Rounded.Smartphone
 }
 
 @Composable

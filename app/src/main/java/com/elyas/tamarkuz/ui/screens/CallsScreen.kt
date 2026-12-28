@@ -60,6 +60,10 @@ import com.elyas.tamarkuz.ui.components.Section
 import com.elyas.tamarkuz.ui.components.SegmentedPill
 import com.elyas.tamarkuz.ui.components.SoftCard
 import com.elyas.tamarkuz.ui.components.SoftSwitch
+import com.elyas.tamarkuz.ui.components.SubPage
+import com.elyas.tamarkuz.ui.components.NeedCard
+import com.elyas.tamarkuz.ui.components.Chevron
+import com.elyas.tamarkuz.service.SetupItem
 import com.elyas.tamarkuz.ui.components.VSpace
 import com.elyas.tamarkuz.ui.theme.Brand
 import java.text.SimpleDateFormat
@@ -81,9 +85,10 @@ fun CallsScreen(state: AppState, setup: SetupStatus, actions: ShellActions, inse
         verticalArrangement = Arrangement.spacedBy(14.dp),
     ) {
         item {
-            LargeHeader("زنګونه", "وټاکئ چې څوک تاسو ته زنګ وهلای شي.") {
-                SoftSwitch(state.callShield, actions::setCallShield)
-            }
+            LargeHeader("زنګونه") { SoftSwitch(state.callShield, actions::setCallShield) }
+        }
+        if (!setup.screeningRole) item {
+            NeedCard("یو ګام پاتې دی", "تمرکز د زنګونو څارونکی وټاکئ، چې زنګونه بند کړای شي.", "فعال") { actions.setup(SetupItem.SCREENING_ROLE) }
         }
         item {
             SegmentedPill(
@@ -141,7 +146,15 @@ fun CallsScreen(state: AppState, setup: SetupStatus, actions: ShellActions, inse
             }
         }
 
-        item { History(state.blockedCalls, actions::clearLog) }
+        item {
+            Section(null) {
+                GroupRow(
+                    Icons.Rounded.PhoneDisabled, Brand.Coral, "بند شوي زنګونه",
+                    if (state.blockedCalls.isEmpty()) "تر اوسه هیڅ" else "${state.blockedCalls.size} زنګونه",
+                    onClick = { actions.open(Route.CallHistory) },
+                ) { Chevron() }
+            }
+        }
     }
 
     addTo?.let { list ->
@@ -269,15 +282,22 @@ private fun PersonRow(entry: PhoneEntry, black: Boolean, onRemove: () -> Unit) {
 private val timeFormat = SimpleDateFormat("MM/dd  HH:mm", Locale.US)
 
 @Composable
+fun CallHistoryPage(state: AppState, actions: ShellActions, insets: PaddingValues) {
+    SubPage("بند شوي زنګونه", "هغه زنګونه چې تمرکز په چوپه خوله بند کړي.", insets, actions::back) {
+        item { History(state.blockedCalls, actions::clearLog) }
+    }
+}
+
+@Composable
 private fun History(calls: List<BlockedCall>, onClear: () -> Unit) {
     Section(
-        "وروستي بند شوي زنګونه",
+        if (calls.isEmpty()) null else "${calls.size} زنګونه",
         trailing = { AnimatedVisibility(calls.isNotEmpty()) { TextButton(onClick = onClear) { Text("پاکول") } } },
     ) {
         if (calls.isEmpty()) {
             GroupRow(Icons.Rounded.PhoneDisabled, Brand.Mint, "تر اوسه کوم زنګ نه دی بند شوی")
         }
-        calls.take(20).forEachIndexed { i, call ->
+        calls.forEachIndexed { i, call ->
             if (i > 0) GroupDivider()
             Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                 IconBubble(Icons.Rounded.PhoneDisabled, Brand.Coral, size = 34.dp)

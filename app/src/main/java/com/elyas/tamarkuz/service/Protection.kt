@@ -9,7 +9,7 @@ import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.UserManager
-import com.elyas.tamarkuz.data.BlockMode
+import com.elyas.tamarkuz.data.AppRule
 import com.elyas.tamarkuz.data.Store
 
 /** Device admin: Android will not uninstall the app while this is active. */
@@ -88,7 +88,7 @@ object Protection {
     }
 
     /**
-     * Suspends every installed, enabled blocked app, except code-mode apps that
+     * Suspends every installed blocked app, except timed ones that
      * are unlocked for now, and releases the rest. Suspended apps cannot open at
      * all, so this works even when the accessibility service is off.
      */
@@ -99,8 +99,8 @@ object Protection {
         val state = Store.state.value
         val installed = Permissions.installedPackages(context)
 
-        val want = if (!state.appShield) emptySet() else state.apps
-            .filter { it.enabled && !(it.mode == BlockMode.CODE && Store.isTemporarilyUnlocked(it.id)) }
+        val want = if (!state.appShield) emptySet() else state.blocked
+            .filter { !(it.rule == AppRule.TIMED && Store.isTemporarilyUnlocked(it.id)) }
             .flatMap { it.packages }
             .filter { it in installed }
             .toSet()
@@ -114,7 +114,7 @@ object Protection {
         scheduleRelock(context)
     }
 
-    /** Lets a code-mode app open for the configured minutes. */
+    /** Lets a timed app open for the configured minutes. */
     fun unlock(context: Context, appId: String) {
         Store.unlockTemporarily(appId)
         runCatching { syncSuspension(context) }

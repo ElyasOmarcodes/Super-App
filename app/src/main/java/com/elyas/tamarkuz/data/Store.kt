@@ -27,6 +27,9 @@ object Store {
     private const val K_APPS = "apps"
     private const val K_CALL_SHIELD = "call_shield"
     private const val K_APP_SHIELD = "app_shield"
+    private const val K_LOCK_SHIELD = "lock_shield"
+    private const val K_LOCK_KEYS = "lock_keys"
+    private const val K_LOCK_RELOCK = "lock_relock"
     private const val K_UNLOCK_MIN = "unlock_minutes"
     private const val K_STRICT = "strict_mode"
     private const val K_FACTORY_RESET = "block_factory_reset"
@@ -97,18 +100,26 @@ object Store {
         }
     }
 
-    fun setAppEnabled(id: String, enabled: Boolean) = updateApp(id) { it.copy(enabled = enabled) }
-    fun setAppMode(id: String, mode: BlockMode) = updateApp(id) { it.copy(mode = mode) }
+    fun setLockShield(on: Boolean) = update { it.copy(lockShield = on) }
+    fun setLockKeys(keys: Set<UnlockKey>) = update { if (keys.isEmpty()) it else it.copy(lockKeys = keys) }
+    fun setLockRelock(relock: Relock) = update { it.copy(lockRelock = relock) }
 
-    fun addCustomApp(app: InstalledApp, mode: BlockMode = BlockMode.ABSOLUTE) = update { s ->
-        if (s.apps.any { app.pkg in it.packages }) s
+    fun setRule(id: String, rule: AppRule) = updateApp(id) { it.copy(rule = rule) }
+
+    /** Null goes back to following the general choice; an empty set would leave no way in and is ignored. */
+    fun setKeys(id: String, keys: Set<UnlockKey>?) = updateApp(id) { if (keys?.isEmpty() == true) it else it.copy(keys = keys) }
+    fun setRelock(id: String, relock: Relock?) = updateApp(id) { it.copy(relock = relock) }
+
+    /** Gives an app a rule, adding it when it is not in the list yet. */
+    fun putApp(app: InstalledApp, rule: AppRule) = update { s ->
+        val known = s.apps.firstOrNull { app.pkg in it.packages }
+        if (known != null) s.copy(apps = s.apps.map { if (it.id == known.id) it.copy(rule = rule) else it })
         else s.copy(
             apps = s.apps + BlockedApp(
                 id = BlockedApp.CUSTOM_PREFIX + app.pkg,
                 label = app.label,
                 packages = listOf(app.pkg),
-                mode = mode,
-                enabled = true,
+                rule = rule,
                 color = 0xFF7F52FF,
             )
         )
@@ -157,9 +168,10 @@ object Store {
                     id = o.getString("id"),
                     label = o.getString("label"),
                     packages = o.getJSONArray("packages").strings(),
-                    mode = enumOr(o.optString("mode"), BlockMode.ABSOLUTE),
-                    enabled = o.optBoolean("enabled", true),
+                    rule = loadRule(o),
                     color = o.optLong("color", 0xFF7F52FF),
+                    keys = o.optJSONArray("keys")?.strings()?.keys(),
+                    relock = o.optString("relock").takeIf { it.isNotEmpty() }?.let { enumOr(it, Relock.NOW) },
                 )
             }
         } ?: emptyList()
@@ -167,7 +179,7 @@ object Store {
         // Keep the user's choices, but let catalog updates add apps and packages.
         val byId = saved.associateBy { it.id }
         val apps = SocialCatalog.defaults.map { def ->
-            byId[def.id]?.let { def.copy(mode = it.mode, enabled = it.enabled) } ?: def
+            byId[def.id]?.let { def.copy(rule = it.rule, keys = it.keys, relock = it.relock) } ?: def
         } + saved.filter { it.isCustom }
 
         val calls = p.getString(K_CALLS, null)?.let { json ->
@@ -193,6 +205,9 @@ object Store {
             blockNonContacts = p.getBoolean(K_NON_CONTACTS, false),
             blockHidden = p.getBoolean(K_HIDDEN, true),
             appShield = p.getBoolean(K_APP_SHIELD, true),
+            lockShield = p.getBoolean(K_LOCK_SHIELD, true),
+            lockKeys = p.getStringSet(K_LOCK_KEYS, null)?.keys() ?: AppState().lockKeys,
+            lockRelock = enumOr(p.getString(K_LOCK_RELOCK, null), Relock.NOW),
             apps = apps,
             unlockMinutes = p.getInt(K_UNLOCK_MIN, 10),
             strictMode = p.getBoolean(K_STRICT, false),
@@ -213,9 +228,12 @@ object Store {
                         .put("id", a.id)
                         .put("label", a.label)
                         .put("packages", JSONArray(a.packages))
-                        .put("mode", a.mode.name)
-                        .put("enabled", a.enabled)
+                        .put("rule", a.rule.name)
                         .put("color", a.color)
+                        .apply {
+                            a.keys?.let { put("keys", JSONArray(it.map(UnlockKey::name))) }
+                            a.relock?.let { put("relock", it.name) }
+                        }
                 )
             }
         }
@@ -234,6 +252,9 @@ object Store {
             .putBoolean(K_NON_CONTACTS, s.blockNonContacts)
             .putBoolean(K_HIDDEN, s.blockHidden)
             .putBoolean(K_APP_SHIELD, s.appShield)
+            .putBoolean(K_LOCK_SHIELD, s.lockShield)
+            .putStringSet(K_LOCK_KEYS, s.lockKeys.map { it.name }.toSet())
+            .putString(K_LOCK_RELOCK, s.lockRelock.name)
             .putString(K_APPS, apps.toString())
             .putInt(K_UNLOCK_MIN, s.unlockMinutes)
             .putBoolean(K_STRICT, s.strictMode)
@@ -245,6 +266,17 @@ object Store {
             .putStringSet(K_SUSPENDED, s.suspended)
             .apply()
     }
+
+    /** Up to 1.0.8 this was a mode plus an on/off switch. */
+    private fun loadRule(o: JSONObject): AppRule = when {
+        o.has("rule") -> enumOr(o.getString("rule"), AppRule.BLOCK)
+        !o.optBoolean("enabled", true) -> AppRule.OPEN
+        o.optString("mode") == "CODE" -> AppRule.TIMED
+        else -> AppRule.BLOCK
+    }
+
+    private fun Iterable<String>.keys(): Set<UnlockKey>? =
+        mapNotNull { name -> UnlockKey.entries.firstOrNull { it.name == name } }.toSet().ifEmpty { null }
 
     private fun loadNumbers(p: SharedPreferences, key: String): List<PhoneEntry> =
         p.getString(key, null)?.let { json ->

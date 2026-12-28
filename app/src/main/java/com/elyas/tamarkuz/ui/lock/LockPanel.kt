@@ -62,6 +62,7 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalHapticFeedback
@@ -116,7 +117,9 @@ fun LockPanel(
     keySize: Dp = 74.dp,
     /** While choosing a new password: show how strong it is. */
     creating: Boolean = false,
-    onBiometric: (() -> Unit)? = null,
+    /** The phone's own locks as a second way in, with the icon of the one on offer. */
+    onPhone: (() -> Unit)? = null,
+    phoneIcon: ImageVector = Icons.Rounded.Fingerprint,
 ) {
     val scope = rememberCoroutineScope()
     val latestSubmit by rememberUpdatedState(onSubmit)
@@ -181,13 +184,14 @@ fun LockPanel(
                         }
                     },
                     onDelete = { code = code.dropLast(1) },
-                    onBiometric = onBiometric,
+                    onPhone = onPhone,
+                    phoneIcon = phoneIcon,
                 )
             }
             LockType.PATTERN -> {
                 Note(note, theme)
                 PatternPad(theme, enabled, failures, size = keySize * 3.6f) { submit(it) {} }
-                if (onBiometric != null) BiometricButton(theme, onBiometric)
+                if (onPhone != null) PhoneButton(theme, phoneIcon, onPhone)
             }
             LockType.PASSWORD -> {
                 var text by remember { mutableStateOf(initial) }
@@ -203,9 +207,9 @@ fun LockPanel(
                     shape = RoundedCornerShape(18.dp),
                     modifier = Modifier.fillMaxWidth().widthIn(max = 360.dp).height(52.dp),
                 ) { Text(if (creating) "مخکې" else "خلاص یې کړه", style = MaterialTheme.typography.titleSmall) }
-                if (onBiometric != null) {
+                if (onPhone != null) {
                     VSpace(12.dp)
-                    BiometricButton(theme, onBiometric)
+                    PhoneButton(theme, phoneIcon, onPhone)
                 }
             }
         }
@@ -227,9 +231,9 @@ private fun Note(text: String?, theme: LockTheme) {
 }
 
 @Composable
-private fun BiometricButton(theme: LockTheme, onClick: () -> Unit) {
+private fun PhoneButton(theme: LockTheme, icon: ImageVector, onClick: () -> Unit) {
     IconButton(onClick = onClick, modifier = Modifier.size(60.dp)) {
-        Icon(Icons.Rounded.Fingerprint, contentDescription = "د ګوتې نښه یا مخ", tint = theme.accent, modifier = Modifier.size(38.dp))
+        Icon(icon, contentDescription = "د ګوتې نښه یا مخ", tint = theme.accent, modifier = Modifier.size(38.dp))
     }
 }
 
@@ -287,7 +291,8 @@ private fun Keypad(
     enabled: Boolean,
     onDigit: (Char) -> Unit,
     onDelete: () -> Unit,
-    onBiometric: (() -> Unit)?,
+    onPhone: (() -> Unit)?,
+    phoneIcon: ImageVector,
 ) {
     val wide = theme.keys == KeyStyle.TONAL
     val gapX = if (wide) 10.dp else size * 0.28f
@@ -299,9 +304,9 @@ private fun Keypad(
                 }
             }
             Row(horizontalArrangement = Arrangement.spacedBy(gapX)) {
-                if (onBiometric != null) {
-                    KeyBox(theme, size, enabled = true, filled = false, label = "د ګوتې نښه یا مخ", onClick = onBiometric) {
-                        Icon(Icons.Rounded.Fingerprint, contentDescription = null, tint = theme.accent, modifier = Modifier.size(size * 0.46f))
+                if (onPhone != null) {
+                    KeyBox(theme, size, enabled = true, filled = false, label = "د ګوتې نښه یا مخ", onClick = onPhone) {
+                        Icon(phoneIcon, contentDescription = null, tint = theme.accent, modifier = Modifier.size(size * 0.46f))
                     }
                 } else {
                     Box(Modifier.size(keyWidth(theme, size), size))

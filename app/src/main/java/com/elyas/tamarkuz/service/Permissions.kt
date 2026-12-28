@@ -35,6 +35,8 @@ data class SetupStatus(
     val pulse: Pulse = Pulse(),
 ) {
     val basicDone: Boolean get() = screeningRole && phone && accessibility && notifications && battery && hibernationExempt
+    /** Contacts are optional and not counted. */
+    val permissionsMissing: Int get() = listOf(screeningRole, phone, accessibility, notifications).count { !it }
     val basicCount: Int get() = listOf(screeningRole, phone, accessibility, notifications, battery, hibernationExempt).count { it }
 
     /** 0 to 100, for the ring on the home screen. */

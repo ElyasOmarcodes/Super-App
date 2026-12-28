@@ -2,6 +2,7 @@ package com.elyas.tamarkuz.ui.lock
 
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -22,8 +23,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Block
+import androidx.compose.material.icons.rounded.Face
+import androidx.compose.material.icons.rounded.Fingerprint
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.SelfImprovement
+import androidx.compose.material.icons.rounded.Smartphone
+import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
@@ -46,7 +51,9 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.elyas.tamarkuz.data.BlockMode
+import com.elyas.tamarkuz.data.AppRule
+import com.elyas.tamarkuz.data.UnlockKey
+import com.elyas.tamarkuz.ui.components.AppIcon
 import com.elyas.tamarkuz.security.LockConfig
 import com.elyas.tamarkuz.ui.components.VSpace
 import com.elyas.tamarkuz.ui.screens.greeting
@@ -134,72 +141,129 @@ private fun LockHeader(theme: LockTheme, roomy: Boolean) {
     }
 }
 
+/** The picture for the phone-side keys on offer. */
+fun phoneKeyIcon(keys: Set<UnlockKey>): ImageVector = when {
+    UnlockKey.FINGER in keys -> Icons.Rounded.Fingerprint
+    UnlockKey.FACE in keys -> Icons.Rounded.Face
+    else -> Icons.Rounded.Smartphone
+}
+
+fun phoneKeyText(keys: Set<UnlockKey>): String = when {
+    UnlockKey.FINGER in keys && UnlockKey.FACE in keys -> "ګوته یا مخ"
+    UnlockKey.FINGER in keys -> "ګوته کېږدئ"
+    UnlockKey.FACE in keys -> "مخ وښایئ"
+    else -> "د تلیفون قفل خلاص کړئ"
+}
+
+/** The code entry, the phone's own locks, or both: whatever [keys] allows. */
+@Composable
+private fun UnlockArea(
+    config: LockConfig,
+    theme: LockTheme,
+    keys: Set<UnlockKey>,
+    onSubmit: suspend (String) -> EntryReply,
+    onPhone: () -> Unit,
+    keySize: Dp,
+    initial: String = "",
+    initialLockMs: Long = 0,
+    notice: String? = null,
+) {
+    val phone = keys - UnlockKey.CODE
+    if (notice != null) {
+        Text(notice, style = MaterialTheme.typography.bodySmall, color = theme.ink.copy(alpha = 0.9f), textAlign = TextAlign.Center)
+        VSpace(10.dp)
+    }
+    if (UnlockKey.CODE in keys) {
+        LockPanel(
+            config.type, config.length, theme, onSubmit,
+            shuffle = config.shuffle, initial = initial, initialLockMs = initialLockMs, keySize = keySize,
+            onPhone = onPhone.takeIf { phone.isNotEmpty() }, phoneIcon = phoneKeyIcon(phone),
+        )
+        return
+    }
+    Box(
+        Modifier.size(keySize * 2f).clip(CircleShape).background(theme.ink.copy(alpha = 0.14f))
+            .border(1.5.dp, theme.accent.copy(alpha = 0.6f), CircleShape).clickable(onClick = onPhone),
+        contentAlignment = Alignment.Center,
+    ) {
+        Icon(phoneKeyIcon(phone), contentDescription = null, tint = theme.accent, modifier = Modifier.size(keySize))
+    }
+    VSpace(14.dp)
+    Text(phoneKeyText(phone), style = MaterialTheme.typography.titleSmall, color = theme.ink)
+    VSpace(14.dp)
+}
+
 /** The gate in front of the whole app. */
 @Composable
 fun LockScreen(
     config: LockConfig,
     onSubmit: suspend (String) -> EntryReply,
     theme: LockTheme = config.theme,
+    keys: Set<UnlockKey> = setOf(UnlockKey.CODE),
     initial: String = "",
     initialLockMs: Long = 0,
-    onBiometric: (() -> Unit)? = null,
+    onPhone: () -> Unit = {},
     onForgot: (() -> Unit)? = null,
+    notice: String? = null,
 ) {
     LockFrame(theme, config.photoVersion) { keySize, roomy ->
         LockHeader(theme, roomy)
         VSpace(if (roomy) 26.dp else 14.dp)
         Text(
-            when {
-                config.legacy -> "خپل پخوانی کوډ ولیکئ"
-                else -> "د ننوتلو لپاره خپل قفل خلاص کړئ"
-            },
+            if (config.legacy) "خپل پخوانی کوډ ولیکئ" else "د ننوتلو لپاره خپل قفل خلاص کړئ",
             style = MaterialTheme.typography.titleSmall,
             color = theme.ink.copy(alpha = 0.92f),
             textAlign = TextAlign.Center,
         )
         VSpace(14.dp)
-        LockPanel(
-            config.type, config.length, theme, onSubmit,
-            shuffle = config.shuffle, initial = initial, initialLockMs = initialLockMs, keySize = keySize, onBiometric = onBiometric,
-        )
+        UnlockArea(config, theme, keys, onSubmit, onPhone, keySize, initial, initialLockMs, notice)
         if (onForgot != null) {
             TextButton(onClick = onForgot) { Text("کوډ مې هېر شوی", color = theme.ink.copy(alpha = 0.85f)) }
         }
     }
 }
 
-/** Shown over a blocked social app. */
+/** Shown over a locked, timed or blocked app. */
 @Composable
 fun BlockScreen(
     appLabel: String,
-    mode: BlockMode,
+    pkg: String?,
+    rule: AppRule,
     unlockMinutes: Int,
     config: LockConfig,
+    keys: Set<UnlockKey>,
     onHome: () -> Unit,
     onSubmit: suspend (String) -> EntryReply,
+    onPhone: () -> Unit,
     startWithCode: Boolean = false,
     initialLockMs: Long = 0,
-    onBiometric: (() -> Unit)? = null,
+    notice: String? = null,
 ) {
     val theme = config.theme
-    var askCode by remember { mutableStateOf(startWithCode) }
+    var asking by remember { mutableStateOf(startWithCode || rule == AppRule.LOCK) }
     LockFrame(theme, config.photoVersion) { keySize, roomy ->
-        HaloIcon(if (mode == BlockMode.ABSOLUTE) Icons.Rounded.Block else Icons.Rounded.Lock, theme, if (roomy) 96.dp else 64.dp)
-        VSpace(18.dp)
-        Text("$appLabel بند دی", style = MaterialTheme.typography.headlineMedium, color = theme.ink, textAlign = TextAlign.Center)
-        VSpace(8.dp)
+        if (rule == AppRule.LOCK) {
+            AppIcon(pkg, appLabel, theme.accent, size = if (roomy) 76.dp else 52.dp)
+        } else {
+            HaloIcon(if (rule == AppRule.BLOCK) Icons.Rounded.Block else Icons.Rounded.Timer, theme, if (roomy) 96.dp else 64.dp)
+        }
+        VSpace(16.dp)
         Text(
-            if (mode == BlockMode.ABSOLUTE) "دا د تمرکز وخت دی. دا اپ په بشپړه توګه بند شوی او نه خلاصېږي."
-            else "دا اپ یوازې د ځانګړي کوډ په لیکلو سره د $unlockMinutes دقیقو لپاره خلاصېږي.",
-            style = MaterialTheme.typography.bodyLarge, color = theme.ink.copy(alpha = 0.88f), textAlign = TextAlign.Center,
+            if (rule == AppRule.LOCK) "$appLabel قفل دی" else "$appLabel بند دی",
+            style = MaterialTheme.typography.headlineMedium, color = theme.ink, textAlign = TextAlign.Center,
         )
-        if (mode == BlockMode.CODE && askCode) {
-            VSpace(24.dp)
-            LockPanel(
-                config.type, config.length, theme, onSubmit,
-                shuffle = config.shuffle, initialLockMs = initialLockMs, keySize = keySize, onBiometric = onBiometric,
+        if (rule != AppRule.LOCK) {
+            VSpace(8.dp)
+            Text(
+                if (rule == AppRule.BLOCK) "دا د تمرکز وخت دی. دا اپ په بشپړه توګه بند شوی او نه خلاصېږي."
+                else "دا اپ یوازې د $unlockMinutes دقیقو لپاره خلاصېږي، بیا پخپله بندېږي.",
+                style = MaterialTheme.typography.bodyLarge, color = theme.ink.copy(alpha = 0.88f), textAlign = TextAlign.Center,
             )
-            TextButton(onClick = onHome) { Text("بېرته مطالعې ته", color = theme.ink) }
+        }
+        if (rule != AppRule.BLOCK && asking) {
+            VSpace(24.dp)
+            UnlockArea(config, theme, keys, onSubmit, onPhone, keySize, initialLockMs = initialLockMs, notice = notice)
+            TextButton(onClick = onHome) { Text(if (rule == AppRule.LOCK) "کور پاڼې ته" else "بېرته مطالعې ته", color = theme.ink) }
         } else {
             VSpace(22.dp)
             Box(
@@ -215,11 +279,11 @@ fun BlockScreen(
             }
             VSpace(26.dp)
             LockButton("بېرته مطالعې ته", theme, onClick = onHome)
-            if (mode == BlockMode.CODE) {
+            if (rule == AppRule.TIMED) {
                 VSpace(8.dp)
                 TextButton(onClick = {
-                    askCode = true
-                    onBiometric?.invoke()
+                    asking = true
+                    if (keys.any { it != UnlockKey.CODE }) onPhone()
                 }) { Text("زه یې خلاصول غواړم", color = theme.ink) }
             }
         }
@@ -241,18 +305,19 @@ fun LockButton(text: String, theme: LockTheme, modifier: Modifier = Modifier, en
     ) { Text(text, style = MaterialTheme.typography.titleSmall) }
 }
 
-/** The code asked for again before a protection is relaxed. */
+/** Asks who it is again before a protection is relaxed. */
 @Composable
 fun CodeSheetContent(
     title: String,
-    subtitle: String,
     config: LockConfig,
+    keys: Set<UnlockKey>,
     onSubmit: suspend (String) -> EntryReply,
     onCancel: () -> Unit,
     initialLockMs: Long = 0,
-    onBiometric: (() -> Unit)? = null,
+    onPhone: () -> Unit = {},
 ) {
     val theme = config.theme
+    val phone = keys - UnlockKey.CODE
     LockBackdrop(theme, config.photoVersion, Modifier.fillMaxWidth().widthIn(max = 420.dp).clip(RoundedCornerShape(34.dp))) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp, vertical = 22.dp),
@@ -262,12 +327,12 @@ fun CodeSheetContent(
             VSpace(12.dp)
             Text(title, style = MaterialTheme.typography.titleLarge, color = theme.ink, textAlign = TextAlign.Center)
             VSpace(4.dp)
-            Text(subtitle, style = MaterialTheme.typography.bodyMedium, color = theme.ink.copy(alpha = 0.85f), textAlign = TextAlign.Center)
-            VSpace(18.dp)
-            LockPanel(
-                config.type, config.length, theme, onSubmit,
-                shuffle = config.shuffle, initialLockMs = initialLockMs, keySize = 62.dp, onBiometric = onBiometric,
+            Text(
+                if (phone.isEmpty()) "د تایید لپاره خپل کوډ ولیکئ" else "د تایید لپاره کوډ ولیکئ، یا د تلیفون قفل وکاروئ",
+                style = MaterialTheme.typography.bodyMedium, color = theme.ink.copy(alpha = 0.85f), textAlign = TextAlign.Center,
             )
+            VSpace(18.dp)
+            UnlockArea(config, theme, keys, onSubmit, onPhone, 62.dp, initialLockMs = initialLockMs)
             TextButton(onClick = onCancel) { Text("لغوه", color = theme.ink) }
         }
     }
@@ -276,17 +341,17 @@ fun CodeSheetContent(
 @Composable
 fun CodeSheet(
     title: String,
-    subtitle: String,
     config: LockConfig,
+    keys: Set<UnlockKey>,
     onSubmit: suspend (String) -> EntryReply,
     onCancel: () -> Unit,
     initialLockMs: Long = 0,
-    onBiometric: (() -> Unit)? = null,
+    onPhone: () -> Unit = {},
 ) {
     androidx.compose.ui.window.Dialog(
         onDismissRequest = onCancel,
         properties = androidx.compose.ui.window.DialogProperties(usePlatformDefaultWidth = false),
     ) {
-        Box(Modifier.padding(16.dp)) { CodeSheetContent(title, subtitle, config, onSubmit, onCancel, initialLockMs, onBiometric) }
+        Box(Modifier.padding(16.dp)) { CodeSheetContent(title, config, keys, onSubmit, onCancel, initialLockMs, onPhone) }
     }
 }

@@ -2,7 +2,13 @@ package com.elyas.tamarkuz
 
 import android.content.Context
 import android.os.SystemClock
+import com.elyas.tamarkuz.data.AppRule
+import com.elyas.tamarkuz.data.InstalledApp
+import com.elyas.tamarkuz.data.Relock
 import com.elyas.tamarkuz.data.Store
+import com.elyas.tamarkuz.data.UnlockKey
+import com.elyas.tamarkuz.security.DeviceLocks
+import com.elyas.tamarkuz.service.LockSession
 import com.elyas.tamarkuz.security.CodeRules
 import com.elyas.tamarkuz.security.Credentials
 import com.elyas.tamarkuz.security.LockType
@@ -115,6 +121,86 @@ class LockTest {
         assertTrue(Store.ready && Store.used)
         assertTrue(Store.state.value.strictMode)
         assertTrue(context.createDeviceProtectedStorageContext().getSharedPreferences("tamarkuz", 0).getBoolean("in_device_storage", false))
+    }
+
+    @Test fun appLockSessions() {
+        val s = LockSession()
+        var relock = Relock.NOW
+        fun enter(pkg: String, now: Long): Boolean {
+            s.moved(pkg, now) { relock }
+            return s.isOpen(pkg, now, relock)
+        }
+        assertFalse("locked until its owner is recognised", enter("bank", 0))
+        s.unlock("bank")
+        assertTrue("moving about inside the app", enter("bank", 5_000))
+        enter("home", 6_000)
+        assertFalse("at once", enter("bank", 6_100))
+
+        relock = Relock.MIN1
+        s.unlock("bank")
+        enter("home", 10_000)
+        assertTrue("back within the minute", enter("bank", 60_000))
+        enter("home", 100_000)
+        assertFalse("a minute after the last visit", enter("bank", 160_000))
+        s.unlock("bank")
+        s.screenOff(200_000) { relock }
+        assertTrue(enter("bank", 230_000))
+        s.screenOff(300_000) { relock }
+        assertFalse("the dark counts as away", enter("bank", 400_000))
+
+        relock = Relock.SCREEN_OFF
+        s.unlock("bank")
+        enter("home", 500_000)
+        assertTrue("hours later, same screen", enter("bank", 9_000_000))
+        enter("home", 9_000_001)
+        s.screenOff(9_000_002) { relock }
+        assertFalse(enter("bank", 9_000_003))
+        s.unlock("notes")
+        assertFalse("one app's key does not open another", enter("bank", 9_000_010))
+    }
+
+    @Test fun keysNeverLockTheOwnerOut() {
+        val both = DeviceLocks(finger = true, face = true, credential = true)
+        val finger = setOf(UnlockKey.FINGER)
+        assertEquals(finger, both.effective(finger, enrolmentChanged = false))
+        assertEquals("a new finger must first be vouched for", setOf(UnlockKey.CODE), both.effective(finger, enrolmentChanged = true))
+        assertEquals("the finger was deleted", setOf(UnlockKey.CODE), DeviceLocks(credential = true).effective(finger, false))
+        assertEquals(setOf(UnlockKey.PHONE), DeviceLocks(credential = true).effective(finger + UnlockKey.PHONE, false))
+        assertEquals(setOf(UnlockKey.PHONE), both.effective(setOf(UnlockKey.PHONE), enrolmentChanged = true))
+        assertEquals(setOf(UnlockKey.CODE), both.effective(setOf(UnlockKey.CODE), false))
+    }
+
+    @Test fun oldBlockModesBecomeRules() {
+        context.createDeviceProtectedStorageContext().getSharedPreferences("tamarkuz", 0).edit()
+            .putBoolean("in_device_storage", true)
+            .putString(
+                "apps",
+                """[{"id":"whatsapp","label":"WhatsApp","packages":["com.whatsapp"],"mode":"CODE","enabled":true},
+                {"id":"facebook","label":"Facebook","packages":["com.facebook.katana"],"mode":"ABSOLUTE","enabled":true},
+                {"id":"x","label":"X","packages":["com.twitter.android"],"mode":"CODE","enabled":false},
+                {"id":"custom:a.b","label":"Mine","packages":["a.b"],"mode":"ABSOLUTE","enabled":true}]""",
+            ).commit()
+        Store.init(context)
+        fun rule(id: String) = Store.state.value.apps.first { it.id == id }.rule
+        assertEquals(listOf(AppRule.TIMED, AppRule.BLOCK, AppRule.OPEN, AppRule.BLOCK), listOf("whatsapp", "facebook", "x", "custom:a.b").map(::rule))
+
+        Store.putApp(InstalledApp("Bank", "com.example.bank"), AppRule.LOCK)
+        Store.setKeys("custom:com.example.bank", setOf(UnlockKey.FINGER))
+        Store.setKeys("custom:com.example.bank", emptySet()) // would leave no way in
+        Store.setRelock("custom:com.example.bank", Relock.MIN5)
+        Store.setLockKeys(setOf(UnlockKey.PHONE))
+        fresh()
+        Store.init(context)
+        val state = Store.state.value
+        val bank = state.appFor("com.example.bank")!!
+        assertEquals(setOf(UnlockKey.FINGER), state.keysFor(bank))
+        assertEquals(Relock.MIN5, state.relockFor(bank))
+        assertEquals(setOf(UnlockKey.PHONE), state.lockKeys)
+        assertFalse("a locked app is not a blocked one", bank in state.blocked)
+        Store.setLockShield(false)
+        assertNull(Store.state.value.appFor("com.example.bank"))
+        assertNotNull(Store.state.value.appFor("com.facebook.katana"))
+        assertNull(Store.state.value.appFor("com.twitter.android"))
     }
 
     @Test fun silenceIsNoticed() {

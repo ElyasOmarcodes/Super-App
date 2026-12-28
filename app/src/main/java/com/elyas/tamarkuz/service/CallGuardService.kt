@@ -17,6 +17,7 @@ import android.telecom.TelecomManager
 import android.telephony.TelephonyManager
 import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
+import com.elyas.tamarkuz.data.AppRule
 import com.elyas.tamarkuz.data.Store
 
 /**
@@ -42,6 +43,7 @@ class CallGuardService : Service() {
             if (intent.getBooleanExtra(Intent.EXTRA_REPLACING, false)) return
             val pkg = intent.data?.schemeSpecificPart ?: return
             val app = Store.state.value.appFor(pkg) ?: return
+            if (app.rule == AppRule.LOCK) return // it opens as usual, only behind the lock
             runCatching { Protection.syncSuspension(context) }
             val label = runCatching {
                 context.packageManager.run { getApplicationLabel(getApplicationInfo(pkg, 0)).toString() }
@@ -132,7 +134,7 @@ class CallGuardService : Service() {
     companion object {
         private const val CHECK_EVERY_MS = 3 * 60_000L
 
-        private fun wanted() = Store.state.value.let { it.callShield || it.appShield }
+        private fun wanted() = Store.state.value.let { it.callShield || it.watchesApps }
 
         fun sync(context: Context) {
             val intent = Intent(context, CallGuardService::class.java)
