@@ -4,6 +4,7 @@ import android.accessibilityservice.AccessibilityService
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Point
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
@@ -16,6 +17,7 @@ import com.elyas.tamarkuz.security.Credentials
 import com.elyas.tamarkuz.ui.lock.Emblem
 import com.elyas.tamarkuz.ui.lock.LockTheme
 import com.elyas.tamarkuz.ui.lock.backdropPicture
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.concurrent.thread
 
 /**
@@ -32,10 +34,10 @@ class Curtain(private val service: AccessibilityService) {
     private val windows = service.getSystemService(WindowManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
     private val emblem = Emblem(service)
-    private val icons = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
+    private val icons = ConcurrentHashMap<String, Bitmap>()
     private var attached = false
     private var touchable = false
-    private val names = java.util.concurrent.ConcurrentHashMap<String, String>()
+    private val names = ConcurrentHashMap<String, String>()
     private var droppedAt = 0L
     private var lifting = false
     private var rescueSet = false
@@ -186,7 +188,7 @@ class Curtain(private val service: AccessibilityService) {
         PixelFormat.TRANSLUCENT,
     ).apply {
         gravity = Gravity.FILL
-        layoutInDisplayCutoutMode = if (android.os.Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        layoutInDisplayCutoutMode = if (Build.VERSION.SDK_INT >= 30) WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
         else WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
         title = "Tamarkuz"
     }
