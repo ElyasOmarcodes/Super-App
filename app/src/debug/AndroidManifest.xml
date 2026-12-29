@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- Only in test builds: lets device/check.sh lock an app without going through the screens. -->
+    <application>
+        <receiver android:name=".DeviceTestReceiver" android:exported="true">
+            <intent-filter><action android:name="com.elyas.tamarkuz.TEST" /></intent-filter>
+        </receiver>
+    </application>
+</manifest>
