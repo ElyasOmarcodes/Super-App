@@ -227,10 +227,10 @@ private fun scanText(keys: Set<UnlockKey>) = when {
 }
 
 /**
- * A locked, timed or blocked app, asked for over the home screen. With a
- * finger or a face it stays [hidden]: Android's window is the one that asks,
- * and on a Samsung phone that is this very design. What is left for us are the
- * code page, and the cards that need no key.
+ * A locked, timed or blocked app. For a finger or a face Android's window is
+ * the one that asks, in front of [GateEmblem], and on a Samsung phone that is
+ * this very design. What is left for us are the code page, and the cards that
+ * need no key.
  */
 @Composable
 fun OneUiGate(
@@ -240,7 +240,6 @@ fun OneUiGate(
     unlockMinutes: Int,
     config: LockConfig,
     keys: Set<UnlockKey>,
-    hidden: Boolean,
     typing: Boolean,
     notice: String?,
     onHome: () -> Unit,
@@ -270,8 +269,7 @@ fun OneUiGate(
         }
         return
     }
-    if (hidden) return
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.16f)))
+    LockBackdrop(config.theme, config.photoVersion, Modifier.fillMaxSize()) {}
     OneUiStage(onSensor = null, onOutside = onHome) { m ->
         when (rule) {
             AppRule.BLOCK -> OneUiCard(

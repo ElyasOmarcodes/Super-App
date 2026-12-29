@@ -18,8 +18,17 @@ jobs:
   film:
     runs-on: ubuntu-latest
     timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        # "before" is version 1.0.11, to compare with.
+        which: [before, after]
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - if: matrix.which == 'before'
+        run: git rm -rqf app/src && git checkout 682130ef7dc79d39dd926401a345259d926b67f2 -- app/src && sed -i 's/it.isCustom/true/' app/src/debug/java/com/elyas/tamarkuz/DeviceTestReceiver.kt
       - uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -45,5 +54,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: film-${{ github.run_number }}
+          name: film-${{ matrix.which }}
           path: film/

@@ -5,12 +5,11 @@ set -u
 mkdir -p film
 PKG=com.elyas.tamarkuz
 SVC=$PKG/$PKG.service.AppBlockerService
-TARGET=com.google.android.contacts
-NAME=Contacts
+TARGET=com.google.android.youtube
+NAME=YouTube
 
 sh_() { adb shell "$@"; }
 home() { sh_ input keyevent KEYCODE_HOME; sleep 1.5; }
-drawer() { home; sh_ input swipe 540 2000 540 600 200; sleep 1.5; }
 dump() { sh_ uiautomator dump /sdcard/u.xml >/dev/null 2>&1; adb exec-out cat /sdcard/u.xml; }
 # Prints "x y", the middle of the first thing with this text or description.
 where() {
@@ -37,9 +36,11 @@ film() {
   ffmpeg -loglevel error -y -i film/$name.mp4 -vf "fps=20,scale=180:-1,tile=16x6" -frames:v 1 film/$name.png
   adb exec-out screencap -p > film/$name-end.png
 }
-tap() { sh_ input tap "$1" "$2"; }
+tap() { sh_ input tap "${1:-0}" "${2:-0}"; }
 
 adb wait-for-device
+sh_ settings put global hide_error_dialogs 1
+sleep 25
 sh_ settings put global window_animation_scale 1
 sh_ settings put global transition_animation_scale 1
 sh_ settings put global animator_duration_scale 1
@@ -52,13 +53,13 @@ sh_ am start -W -n $PKG/.ui.MainActivity; sleep 4
 sh_ am broadcast -n $PKG/.DeviceTestReceiver -a $PKG.TEST --es lock $TARGET --es theme "${THEME:-ONEUI}"
 sleep 2
 # Get the first-run questions of the target out of the way.
-sh_ pm grant $TARGET android.permission.READ_CONTACTS
-sh_ am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p $TARGET; sleep 5
+sh_ pm grant $TARGET android.permission.POST_NOTIFICATIONS
+sh_ am start -W -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p $TARGET; sleep 12
 adb exec-out screencap -p > film/target.png
-drawer
+home
 P=$(where $NAME); echo "icon at: $P"
-adb exec-out screencap -p > film/drawer.png
-[ -z "$P" ] && { dump > film/drawer.xml; }
+adb exec-out screencap -p > film/home.png
+[ -z "$P" ] && { dump > film/home.xml; }
 [ -f device/finger.sh ] && . device/finger.sh
 
 sh_ settings put secure enabled_accessibility_services $SVC
@@ -67,9 +68,9 @@ sleep 4
 sh_ dumpsys accessibility | grep -i "tamarkuz" | head -3
 
 sh_ am force-stop $TARGET
-drawer; film 1-cold 8 tap $P
-drawer; film 2-warm 8 tap $P
-home; film 3-direct 8 sh_ am start -n $TARGET/com.android.contacts.activities.PeopleActivity
+home; film 1-cold 8 tap $P
+home; film 2-warm 8 tap $P
+home; film 3-direct 8 sh_ am start -a android.intent.action.MAIN -c android.intent.category.LAUNCHER -p $TARGET
 [ -f device/more.sh ] && . device/more.sh
 ls -la film
 exit 0

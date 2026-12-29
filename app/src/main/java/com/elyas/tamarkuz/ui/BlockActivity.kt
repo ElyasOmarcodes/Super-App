@@ -29,9 +29,12 @@ import com.elyas.tamarkuz.security.Answer
 import com.elyas.tamarkuz.security.Credentials
 import com.elyas.tamarkuz.security.DeviceAuth
 import com.elyas.tamarkuz.security.Verdict
+import com.elyas.tamarkuz.service.AppBlockerService
+import com.elyas.tamarkuz.service.Curtain
 import com.elyas.tamarkuz.service.LockSession
 import com.elyas.tamarkuz.service.Protection
 import com.elyas.tamarkuz.ui.lock.BlockScreen
+import com.elyas.tamarkuz.ui.lock.GateEmblem
 import com.elyas.tamarkuz.ui.lock.reply
 import com.elyas.tamarkuz.ui.theme.TamarkuzTheme
 
@@ -39,10 +42,10 @@ import com.elyas.tamarkuz.ui.theme.TamarkuzTheme
  * Covers a locked, timed or blocked app. Back and "home" both go to the
  * launcher; only the right key leads into the app.
  */
-open class BlockActivity : ComponentActivity() {
+class BlockActivity : ComponentActivity() {
 
-    /** Whether this is the window over the home screen, rather than a screen of its own over the app. */
-    protected open val overHome: Boolean = false
+    /** What the screen shows: the card of a blocked app, only the emblem while Android's own window asks, or our keypad. */
+    private enum class Stage { CARD, ASKING, TYPING }
 
     private data class Target(val app: BlockedApp, val pkg: String, val keys: Set<UnlockKey>)
 
@@ -54,9 +57,10 @@ open class BlockActivity : ComponentActivity() {
     private var prompted = false
     private var retries = 0
 
-    /** The window over home shows nothing of its own while Android asks: there is only ever one window. */
-    private var asking by mutableStateOf(false)
-    private var typing by mutableStateOf(false)
+    private var stage by mutableStateOf(Stage.CARD)
+
+    /** Where closing Android's window leads back to; null means out. */
+    private var back: Stage? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -74,25 +78,21 @@ open class BlockActivity : ComponentActivity() {
                 key(now.pkg) {
                     val submit: suspend (String) -> EntryReply = { code -> Credentials.verify(code).also { if (it == Verdict.Ok) letIn(now) }.reply() }
                     val lockMs = remember { Credentials.lockedFor() }
-                    if (overHome) OneUiGate(
-                        appLabel = labelOf(now), pkg = now.pkg, rule = now.app.rule, unlockMinutes = state.unlockMinutes,
-                        config = config, keys = now.keys, hidden = asking, typing = typing, notice = notice,
-                        onHome = ::goHome, onSubmit = submit, onAsk = { askOverHome(now) },
-                        onPhone = { askPhone(now, now.keys - UnlockKey.CODE - (if (UnlockKey.PHONE in now.keys) setOf(UnlockKey.FINGER, UnlockKey.FACE) else emptySet())) },
-                        initialLockMs = lockMs,
-                    ) else BlockScreen(
-                        appLabel = labelOf(now),
-                        pkg = now.pkg,
-                        rule = now.app.rule,
-                        unlockMinutes = state.unlockMinutes,
-                        config = config,
-                        keys = now.keys,
-                        onHome = ::goHome,
-                        onSubmit = submit,
-                        onPhone = { askPhone(now) },
-                        initialLockMs = lockMs,
-                        notice = notice,
-                    )
+                    when {
+                        stage == Stage.ASKING -> GateEmblem(now.pkg, labelOf(now), config)
+                        config.theme == LockTheme.ONEUI -> OneUiGate(
+                            appLabel = labelOf(now), pkg = now.pkg, rule = now.app.rule, unlockMinutes = state.unlockMinutes,
+                            config = config, keys = now.keys, typing = stage == Stage.TYPING, notice = notice,
+                            onHome = ::goHome, onSubmit = submit, onAsk = { ask(now) },
+                            onPhone = { askPhone(now, if (UnlockKey.PHONE in now.keys) setOf(UnlockKey.PHONE) else now.keys - UnlockKey.CODE) },
+                            initialLockMs = lockMs,
+                        )
+                        else -> BlockScreen(
+                            appLabel = labelOf(now), pkg = now.pkg, rule = now.app.rule, unlockMinutes = state.unlockMinutes,
+                            config = config, keys = now.keys, typing = stage == Stage.TYPING, notice = notice,
+                            onHome = ::goHome, onSubmit = submit, onAsk = { ask(now) }, onPhone = { askPhone(now) }, initialLockMs = lockMs,
+                        )
+                    }
                 }
             }
         }
@@ -125,9 +125,13 @@ open class BlockActivity : ComponentActivity() {
         if (UnlockKey.CODE in keys && UnlockKey.CODE !in chosen) notice = "د تلیفون په ګوتو یا مخ کې بدلون راغلی. یو ځل خپل کوډ ولیکئ."
         val now = Target(app, pkg, keys)
         target = now
-        // Nothing but the code to ask for: straight to it, as there is no window of Android's to wait for.
-        typing = overHome && app.rule == AppRule.LOCK && !asksPhoneFirst(now)
-        asking = overHome && app.rule == AppRule.LOCK && !typing
+        back = null
+        stage = when {
+            app.rule != AppRule.LOCK -> Stage.CARD
+            asksPhoneFirst(now) -> Stage.ASKING
+            // Nothing but the code to ask for: straight to it.
+            else -> Stage.TYPING
+        }
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) onScreen = pkg
     }
 
@@ -139,12 +143,14 @@ open class BlockActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         val now = target ?: return
-        if (now.app.rule != AppRule.LOCK || prompting || prompted || typing || !asksPhoneFirst(now)) return
+        // Once this very picture is on screen, the curtain in front of it can go.
+        val decor = window.decorView
+        decor.viewTreeObserver.registerFrameCommitCallback { decor.post { Curtain.current?.ready(now.pkg) } }
+        decor.invalidate()
+        if (stage != Stage.ASKING || prompting || prompted) return
         prompted = true
-        window.decorView.post { askByItself(now) }
+        decor.post { ask(now) }
     }
-
-    private fun askByItself(now: Target) = if (overHome) askOverHome(now) else askPhone(now)
 
     override fun onStop() {
         super.onStop()
@@ -156,8 +162,8 @@ open class BlockActivity : ComponentActivity() {
             return
         }
         // Left without opening: the next visit starts afresh. Some phones draw their own lock as a separate
-        // screen; then the prompt's answer decides.
-        if (!prompting) finish()
+        // screen; then the prompt's answer decides. Behind the curtain, we are only being put in front again.
+        if (!prompting && Curtain.current?.hiding != target?.pkg) finish()
     }
 
     override fun onDestroy() {
@@ -168,9 +174,9 @@ open class BlockActivity : ComponentActivity() {
     /** A finger or a face is quicker than the code; the phone's own code is not, so it waits to be asked for. */
     private fun asksPhoneFirst(now: Target) = now.keys.any { it.isBiometric } || UnlockKey.CODE !in now.keys
 
-    private fun askOverHome(now: Target) {
+    private fun ask(now: Target) {
         when {
-            !asksPhoneFirst(now) -> typing = true
+            !asksPhoneFirst(now) -> stage = Stage.TYPING
             // The phone's own code would take the place of the button that leads to ours.
             UnlockKey.CODE in now.keys -> askPhone(now, now.keys - UnlockKey.PHONE)
             else -> askPhone(now)
@@ -178,9 +184,10 @@ open class BlockActivity : ComponentActivity() {
     }
 
     private fun askPhone(now: Target, keys: Set<UnlockKey> = now.keys) {
-        if (prompting || isFinishing) return
+        if (prompting || isFinishing || target !== now) return
         prompting = true
-        asking = true
+        if (stage != Stage.ASKING) back = stage
+        stage = Stage.ASKING
         val shown = DeviceAuth.prompt(this, keys, labelOf(now)) { answer, message ->
             prompting = false
             answered(now, answer, message)
@@ -199,28 +206,36 @@ open class BlockActivity : ComponentActivity() {
             prompted = false
             return
         }
-        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return finish()
+        val hidden = Curtain.current?.hiding == now.pkg
         // Another window slipped in between while the app was still starting: ask once more.
-        if (answer == Answer.GONE && retries++ < 2) {
-            window.decorView.postDelayed({ if (target === now && !typing) askByItself(now) }, 300)
+        if (answer == Answer.GONE && retries++ < 3) {
+            prompted = false
+            window.decorView.postDelayed({
+                if (target === now && stage == Stage.ASKING && !prompted && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) {
+                    prompted = true
+                    ask(now)
+                }
+            }, 300)
             return
         }
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !hidden) return finish()
         notice = message
-        if (!overHome) return
+        val from = back
+        back = null
         when {
-            // Closing the window means not wanting the app; from the code page it leads back to the code.
-            answer == Answer.CANCEL && !typing -> goHome()
-            UnlockKey.CODE in now.keys -> typing = true
-            else -> asking = false
+            // Closing the window means not wanting the app, unless it was opened from the code page.
+            answer == Answer.CANCEL && from != Stage.TYPING -> goHome()
+            UnlockKey.CODE in now.keys -> stage = Stage.TYPING
+            else -> stage = Stage.CARD
         }
     }
 
     private fun letIn(now: Target) {
         when (now.app.rule) {
-            // The app is waiting right underneath, or, behind the window over home, just out of sight.
+            // The app is waiting right underneath, just as it was opened.
             AppRule.LOCK -> {
                 LockSession.current.unlock(now.pkg, SystemClock.elapsedRealtime())
-                if (overHome) launch(now.pkg)
+                AppBlockerService.opened(now.pkg)
             }
             AppRule.TIMED -> {
                 Protection.unlock(this, now.app.id)
@@ -230,6 +245,8 @@ open class BlockActivity : ComponentActivity() {
             AppRule.BLOCK, AppRule.OPEN -> return
         }
         finish()
+        @Suppress("DEPRECATION")
+        overridePendingTransition(0, android.R.anim.fade_out)
     }
 
     /** As a launcher does it: an app already running comes back exactly where it was. */
@@ -261,20 +278,10 @@ open class BlockActivity : ComponentActivity() {
 
         fun intent(context: Context, appId: String, pkg: String): Intent {
             TamarkuzApp.openCredentials(context.applicationContext)
-            // The window needs home behind it, and a way to bring the app back afterwards.
-            val window = Credentials.config.value.theme == LockTheme.ONEUI &&
-                context.packageManager.getLaunchIntentForPackage(pkg) != null
-            return Intent(context, if (window) BlockWindowActivity::class.java else BlockActivity::class.java)
+            return Intent(context, BlockActivity::class.java)
                 .putExtra(EXTRA_APP_ID, appId)
                 .putExtra(EXTRA_PKG, pkg)
-                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)
         }
-
-        fun isWindow(intent: Intent) = intent.component?.className == BlockWindowActivity::class.java.name
     }
-}
-
-/** The see-through twin of [BlockActivity], for the design that asks over the home screen. */
-class BlockWindowActivity : BlockActivity() {
-    override val overHome = true
 }

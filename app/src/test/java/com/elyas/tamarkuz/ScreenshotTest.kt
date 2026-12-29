@@ -40,6 +40,7 @@ import com.elyas.tamarkuz.ui.lock.ForgotScreen
 import com.elyas.tamarkuz.ui.lock.LocalBackdropMotion
 import com.elyas.tamarkuz.ui.lock.LocalLockTime
 import com.elyas.tamarkuz.ui.lock.LockScreen
+import com.elyas.tamarkuz.ui.lock.GateEmblem
 import com.elyas.tamarkuz.ui.lock.LockTheme
 import com.elyas.tamarkuz.ui.lock.SetupActions
 import com.elyas.tamarkuz.ui.lock.SetupFlow
@@ -297,25 +298,17 @@ class ScreenshotTest {
     @Test fun appLockPhone() = shot("06_applock_phone_only") { gate("Azizi Bank", AppRule.LOCK, setOf(UnlockKey.PHONE), LockTheme.AURORA) }
     @Test fun lockOneUi() = shot("01_lock_oneui") { LockScreen(config.copy(theme = LockTheme.ONEUI), onSubmit = refuse, keys = config.keys, onForgot = {}) }
     @Test fun oneUiPicture() = shot("01_lock_oneui_picture") { LockScreen(config.copy(theme = LockTheme.ONEUI), onSubmit = refuse, keys = config.keys, picture = true) }
+    @Test fun gateOneUi() = shot("06_gate_oneui") { GateEmblem("com.elyas.tamarkuz", "Gallery", config.copy(theme = LockTheme.ONEUI)) }
+    @Test fun gateTamarkuz() = shot("06_gate_tamarkuz") { GateEmblem("com.elyas.tamarkuz", "ګالري", config) }
     @Test fun oneUiFailed() = oneUi("06_oneui_failed", keys = setOf(UnlockKey.FINGER), notice = "ډېرې ناسمې هڅې. لږ وروسته بیا هڅه وکړئ.")
     @Test fun oneUiTimed() = oneUi("06_oneui_timed", rule = AppRule.TIMED)
     @Test fun oneUiBlocked() = oneUi("06_oneui_blocked", rule = AppRule.BLOCK)
     @Test fun oneUiCode() = oneUi("06_oneui_code", keys = UnlockKey.entries.toSet(), typing = true)
     @Test @Config(qualifiers = "w740dp-h360dp-land") fun oneUiLand() = oneUi("06_oneui_land", rule = AppRule.TIMED)
 
-    /** The window over a stand-in for the home screen. */
     private fun oneUi(name: String, rule: AppRule = AppRule.LOCK, keys: Set<UnlockKey> = config.keys, typing: Boolean = false, notice: String? = null) = shot(name) {
-        LockBackdrop(LockTheme.ONEUI, 0, Modifier.fillMaxSize()) {
-            Column(Modifier.fillMaxSize().padding(horizontal = 26.dp, vertical = 60.dp), verticalArrangement = Arrangement.spacedBy(26.dp, Alignment.Bottom)) {
-                listOf(listOf(0xFFE8317A, 0xFF7B2FF7, 0xFFF2F2F2, 0xFF3D8BFF), listOf(0xFF2DB84D, 0xFF1E88E5, 0xFF5E5CE6, 0xFF33343A)).forEach { row ->
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween) {
-                        row.forEach { Box(Modifier.size(58.dp).background(Color(it), RoundedCornerShape(20.dp))) }
-                    }
-                }
-            }
-        }
         OneUiGate(
-            "Gallery", null, rule, 10, config.copy(theme = LockTheme.ONEUI), keys, hidden = false, typing = typing, notice = notice, onHome = {}, onSubmit = refuse,
+            "Gallery", null, rule, 10, config.copy(theme = LockTheme.ONEUI), keys, typing = typing, notice = notice, onHome = {}, onSubmit = refuse,
             onAsk = {}, onPhone = {},
         )
     }
@@ -325,7 +318,7 @@ class ScreenshotTest {
 
     @Composable
     private fun gate(label: String, rule: AppRule, keys: Set<UnlockKey>, theme: LockTheme = LockTheme.TAMARKUZ, startWithCode: Boolean = false) =
-        BlockScreen(label, null, rule, 10, config.copy(theme = theme), keys, onHome = {}, onSubmit = refuse, onPhone = {}, startWithCode = startWithCode)
+        BlockScreen(label, null, rule, 10, config.copy(theme = theme), keys, onHome = {}, onSubmit = refuse, onAsk = {}, onPhone = {}, typing = startWithCode)
 
     @Test fun codeSheet() = shot("08_code_sheet") {
         Box(Modifier.fillMaxSize(), contentAlignment = androidx.compose.ui.Alignment.Center) {

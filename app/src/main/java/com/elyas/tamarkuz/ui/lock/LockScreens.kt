@@ -52,6 +52,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.viewinterop.AndroidView
 import com.elyas.tamarkuz.data.AppRule
 import com.elyas.tamarkuz.data.UnlockKey
 import com.elyas.tamarkuz.ui.components.AppIcon
@@ -231,6 +232,14 @@ fun LockScreen(
     }
 }
 
+/** What stands behind Android's own window while it asks: the app's emblem and nothing else to press. */
+@Composable
+fun GateEmblem(pkg: String?, appLabel: String, config: LockConfig) {
+    LockBackdrop(config.theme, config.photoVersion, Modifier.fillMaxSize()) {
+        AndroidView({ Emblem(it).apply { show(pkg, appLabel, config.theme) } }, Modifier.fillMaxSize())
+    }
+}
+
 /** Shown over a locked, timed or blocked app. */
 @Composable
 fun BlockScreen(
@@ -242,13 +251,15 @@ fun BlockScreen(
     keys: Set<UnlockKey>,
     onHome: () -> Unit,
     onSubmit: suspend (String) -> EntryReply,
+    /** Begin asking, whichever way comes first. */
+    onAsk: () -> Unit,
+    /** From the code page to the phone's own locks. */
     onPhone: () -> Unit,
-    startWithCode: Boolean = false,
+    typing: Boolean = false,
     initialLockMs: Long = 0,
     notice: String? = null,
 ) {
     val theme = config.theme
-    var asking by remember { mutableStateOf(startWithCode || rule == AppRule.LOCK) }
     LockFrame(theme, config.photoVersion) { keySize, roomy ->
         if (rule == AppRule.LOCK) {
             AppIcon(pkg, appLabel, theme.accent, size = if (roomy) 76.dp else 52.dp)
@@ -268,7 +279,7 @@ fun BlockScreen(
                 style = MaterialTheme.typography.bodyLarge, color = theme.ink.copy(alpha = 0.88f), textAlign = TextAlign.Center,
             )
         }
-        if (rule != AppRule.BLOCK && asking) {
+        if (rule == AppRule.LOCK || (rule == AppRule.TIMED && typing)) {
             VSpace(24.dp)
             UnlockArea(config, theme, keys, onSubmit, onPhone, keySize, initialLockMs = initialLockMs, notice = notice)
             TextButton(onClick = onHome) { Text(if (rule == AppRule.LOCK) "کور پاڼې ته" else "بېرته مطالعې ته", color = theme.ink) }
@@ -289,10 +300,7 @@ fun BlockScreen(
             LockButton("بېرته مطالعې ته", theme, onClick = onHome)
             if (rule == AppRule.TIMED) {
                 VSpace(8.dp)
-                TextButton(onClick = {
-                    asking = true
-                    if (keys.any { it != UnlockKey.CODE }) onPhone()
-                }) { Text("زه یې خلاصول غواړم", color = theme.ink) }
+                TextButton(onClick = onAsk) { Text("زه یې خلاصول غواړم", color = theme.ink) }
             }
         }
     }

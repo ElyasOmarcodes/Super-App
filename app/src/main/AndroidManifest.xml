@@ -77,17 +77,8 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleTask"
-            android:taskAffinity="com.elyas.tamarkuz.block" />
-
-        <!-- The same, as a window over the home screen -->
-        <activity
-            android:name=".ui.BlockWindowActivity"
-            android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|keyboard|keyboardHidden|uiMode|density|fontScale|layoutDirection|locale"
-            android:excludeFromRecents="true"
-            android:exported="false"
-            android:launchMode="singleTask"
-            android:taskAffinity="com.elyas.tamarkuz.window"
-            android:theme="@style/Theme.Tamarkuz.Window" />
+            android:taskAffinity="com.elyas.tamarkuz.block"
+            android:theme="@style/Theme.Tamarkuz.Gate" />
 
         <service
             android:name=".service.WhitelistScreeningService"

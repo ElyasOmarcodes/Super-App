@@ -27,6 +27,6 @@ class DeviceTestReceiver : BroadcastReceiver() {
         Store.setLockShield(true)
         Store.setAppShield(true)
         Store.setLockKeys(setOf(UnlockKey.CODE, UnlockKey.FINGER, UnlockKey.FACE))
-        Log.i("TamarkuzTest", "ready: ${Store.state.value.apps.filter { it.rule == rule && it.isCustom }.map { it.label }}")
+        Log.i("TamarkuzTest", "ready: ${Store.state.value.apps.filter { it.rule == rule }.map { it.label }}")
     }
 }

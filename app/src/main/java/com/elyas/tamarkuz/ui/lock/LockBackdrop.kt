@@ -1,6 +1,7 @@
 package com.elyas.tamarkuz.ui.lock
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.net.Uri
@@ -25,16 +26,21 @@ import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Path
+import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import java.io.File
 import kotlin.math.PI
 import kotlin.math.cos
@@ -65,23 +71,33 @@ fun LockBackdrop(theme: LockTheme, photoVersion: Long, modifier: Modifier = Modi
     val photo = if (theme == LockTheme.PHOTO) rememberPhoto(photoVersion) else null
 
     Box(modifier.clipToBounds()) {
-        Canvas(Modifier.matchParentSize()) {
-            when (theme) {
-                LockTheme.TAMARKUZ -> tamarkuz(phase.value)
-                LockTheme.ONEUI -> oneUi()
-                LockTheme.GALAXY -> galaxy(phase.value)
-                LockTheme.GLASS -> glass(phase.value)
-                LockTheme.PIXEL -> pixel()
-                LockTheme.MOUNTAINS -> mountains()
-                LockTheme.AURORA -> aurora(phase.value)
-                LockTheme.TILE -> tile()
-                LockTheme.AMOLED -> amoled()
-                LockTheme.PAPER -> paper()
-                LockTheme.PHOTO -> photo(photo)
-            }
-        }
+        Canvas(Modifier.matchParentSize()) { backdrop(theme, phase.value, photo) }
         content()
     }
+}
+
+private fun DrawScope.backdrop(theme: LockTheme, phase: Float, photo: ImageBitmap?) = when (theme) {
+    LockTheme.TAMARKUZ -> tamarkuz(phase)
+    LockTheme.ONEUI -> oneUi()
+    LockTheme.GALAXY -> galaxy(phase)
+    LockTheme.GLASS -> glass(phase)
+    LockTheme.PIXEL -> pixel()
+    LockTheme.MOUNTAINS -> mountains()
+    LockTheme.AURORA -> aurora(phase)
+    LockTheme.TILE -> tile()
+    LockTheme.AMOLED -> amoled()
+    LockTheme.PAPER -> paper()
+    LockTheme.PHOTO -> photo(photo)
+}
+
+/** The backdrop as a picture, as it looks when its screen first opens. Half the size is plenty for soft shapes. */
+fun backdropPicture(context: Context, theme: LockTheme, width: Int, height: Int): Bitmap {
+    val image = ImageBitmap((width / 2).coerceAtLeast(1), (height / 2).coerceAtLeast(1))
+    val photo = if (theme == LockTheme.PHOTO) runCatching { BitmapFactory.decodeFile(LockPhoto.file(context).path)?.asImageBitmap() }.getOrNull() else null
+    CanvasDrawScope().draw(Density(context.resources.displayMetrics.density / 2), LayoutDirection.Ltr, Canvas(image), Size(image.width.toFloat(), image.height.toFloat())) {
+        backdrop(theme, 0f, photo)
+    }
+    return image.asAndroidBitmap()
 }
 
 private val LockTheme.moves get() = this == LockTheme.TAMARKUZ || this == LockTheme.GALAXY || this == LockTheme.GLASS || this == LockTheme.AURORA
