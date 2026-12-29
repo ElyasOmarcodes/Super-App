@@ -44,8 +44,8 @@ class Emblem(context: Context) : View(context) {
     }
     private val box = RectF()
 
-    fun show(pkg: String?, label: String, theme: LockTheme) {
-        icon = pkg?.let { runCatching { context.packageManager.getApplicationIcon(it).toBitmap(192, 192) }.getOrNull() }
+    fun show(picture: Bitmap?, label: String, theme: LockTheme) {
+        icon = picture
         name = label
         text.color = theme.ink.toArgb()
         halo.color = ColorUtils.setAlphaComponent(theme.ink.toArgb(), 36)
@@ -74,10 +74,13 @@ class Emblem(context: Context) : View(context) {
         canvas.drawText(shown, cx, cy + side * 0.68f + 38 * dp, text)
     }
 
-    private companion object {
-        val FONT = R.font.vazirmatn_bold
+    companion object {
+        fun iconOf(context: Context, pkg: String): Bitmap? =
+            runCatching { context.packageManager.getApplicationIcon(pkg).toBitmap(192, 192) }.getOrNull()
+
+        private val FONT = R.font.vazirmatn_bold
 
         /** High enough to stay clear of the phone's own prompt. */
-        const val AT = 0.24f
+        private const val AT = 0.24f
     }
 }

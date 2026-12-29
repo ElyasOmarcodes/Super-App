@@ -236,7 +236,7 @@ fun LockScreen(
 @Composable
 fun GateEmblem(pkg: String?, appLabel: String, config: LockConfig) {
     LockBackdrop(config.theme, config.photoVersion, Modifier.fillMaxSize()) {
-        AndroidView({ Emblem(it).apply { show(pkg, appLabel, config.theme) } }, Modifier.fillMaxSize())
+        AndroidView({ Emblem(it).apply { show(pkg?.let { p -> Emblem.iconOf(context, p) }, appLabel, config.theme) } }, Modifier.fillMaxSize())
     }
 }
 

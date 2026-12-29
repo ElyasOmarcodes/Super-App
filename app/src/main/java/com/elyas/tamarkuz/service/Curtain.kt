@@ -29,6 +29,7 @@ class Curtain(private val service: AccessibilityService) {
     private val windows = service.getSystemService(WindowManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
     private val emblem = Emblem(service)
+    private val icons = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
     private var attached = false
     private var droppedAt = 0L
 
@@ -57,6 +58,15 @@ class Curtain(private val service: AccessibilityService) {
         }
     }
 
+    /** Fetches the icons of the guarded apps now rather than when one is touched. */
+    fun learn(packages: Collection<String>) {
+        val wanted = packages.toSet()
+        thread(name = "icons") {
+            icons.keys.retainAll(wanted)
+            wanted.filterNot(icons::containsKey).forEach { pkg -> Emblem.iconOf(service, pkg)?.let { icons[pkg] = it } }
+        }
+    }
+
     fun fall(pkg: String, label: String) {
         val theme = Credentials.config.value.theme
         prepare()
@@ -65,7 +75,7 @@ class Curtain(private val service: AccessibilityService) {
         // A stand-in until the painting is done.
         emblem.setBackgroundColor(theme.base.value.shr(32).toInt())
         val fresh = hiding == null
-        if (hiding != pkg) emblem.show(pkg, label, theme)
+        if (hiding != pkg) emblem.show(icons[pkg] ?: Emblem.iconOf(service, pkg), label, theme)
         hiding = pkg
         droppedAt = SystemClock.elapsedRealtime()
         if (!attached) attached = runCatching { windows.addView(emblem, params()) }.isSuccess
@@ -127,7 +137,7 @@ class Curtain(private val service: AccessibilityService) {
 
         /** Launchers may start the app a little after the tap; it must find the curtain still down. */
         private const val SHORTEST_MS = 350L
-        private const val LONGEST_MS = 4_000L
+        private const val LONGEST_MS = 6_000L
 
         /** The one that hangs from the running service, if it runs. */
         var current: Curtain? = null

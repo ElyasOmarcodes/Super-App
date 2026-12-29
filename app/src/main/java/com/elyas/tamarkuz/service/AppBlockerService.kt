@@ -216,7 +216,9 @@ class AppBlockerService : AccessibilityService() {
                 return
             }
         }
-        val settling = pkg == lastPkg && now - lastBlockAt < SETTLE_MS
+        // Behind the curtain there is no hurry, and starting our screen over would only slow it down.
+        val patience = if (curtain?.hiding == pkg && BlockActivity.onScreen == null) STARTING_MS else SETTLE_MS
+        val settling = pkg == lastPkg && now - lastBlockAt < patience
         // An app may still announce a window after our screen has already taken its place.
         val stale = BlockActivity.onScreen == pkg && curtain?.hiding == null && rootInActiveWindow?.packageName?.toString() != pkg
         // Its first screen may be followed by another, on top of ours: look again until it stays covered.
@@ -274,6 +276,7 @@ class AppBlockerService : AccessibilityService() {
                 }.getOrNull()
             }.flatten().toMap()
             labelsOf = state
+            curtain?.learn(labels.values)
         }
         return labels
     }
@@ -290,6 +293,7 @@ class AppBlockerService : AccessibilityService() {
     companion object {
         /** How long our screen may take to settle over an app that is just starting. */
         private const val SETTLE_MS = 300L
+        private const val STARTING_MS = 1_200L
 
         private var instance: AppBlockerService? = null
 

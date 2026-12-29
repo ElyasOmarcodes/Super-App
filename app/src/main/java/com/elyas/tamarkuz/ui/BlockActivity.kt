@@ -143,17 +143,38 @@ class BlockActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         val now = target ?: return
-        // Once this very picture is on screen, the curtain in front of it can go.
         val decor = window.decorView
-        decor.viewTreeObserver.registerFrameCommitCallback { decor.post { Curtain.current?.ready(now.pkg) } }
-        decor.invalidate()
+        if (arrived) reportReady() else decor.postDelayed(late, 1_200)
         if (stage != Stage.ASKING || prompting || prompted) return
         prompted = true
         decor.post { ask(now) }
     }
 
+    /** Whether Android has really put us in front; until then the old screen may still be what is seen. */
+    private var arrived = false
+
+    /** Not every phone tells. */
+    private val late = Runnable { if (!arrived) onEnterAnimationComplete() }
+
+    override fun onEnterAnimationComplete() {
+        super.onEnterAnimationComplete()
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return
+        arrived = true
+        reportReady()
+    }
+
+    /** Once this very picture is on screen, the curtain in front of it can go. */
+    private fun reportReady() {
+        val pkg = target?.pkg ?: return
+        val decor = window.decorView
+        decor.viewTreeObserver.registerFrameCommitCallback { decor.post { if (arrived) Curtain.current?.ready(pkg) } }
+        decor.invalidate()
+    }
+
     override fun onStop() {
         super.onStop()
+        arrived = false
+        window.decorView.removeCallbacks(late)
         if (isChangingConfigurations) return
         if (onScreen == target?.pkg) onScreen = null
         // The dark screen: stay on top of the app, and ask again when the light comes back.

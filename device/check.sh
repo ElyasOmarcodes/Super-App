@@ -29,8 +29,10 @@ film() {
   adb shell screenrecord --bit-rate 12000000 --time-limit "$secs" /sdcard/$name.mp4 &
   local rec=$!
   sleep 1.2
+  # Android blacks its own prompt out of recordings; the emulator itself can still see it.
+  (sleep 5; adb emu screenrecord screenshot "$PWD/film/$name-prompt.png") >/dev/null 2>&1 &
   "$@"
-  wait $rec
+  wait $rec; sleep 1
   adb pull -q /sdcard/$name.mp4 film/$name.mp4 >/dev/null
   adb logcat -d -v time -s Tamarkuz TamarkuzTest ActivityTaskManager ActivityManager:W BiometricService AndroidRuntime > film/$name.log
   ffmpeg -loglevel error -y -i film/$name.mp4 -vf "fps=20,scale=180:-1,tile=16x6" -frames:v 1 film/$name.png
@@ -59,7 +61,7 @@ adb exec-out screencap -p > film/target.png
 home
 P=$(where $NAME); echo "icon at: $P"
 adb exec-out screencap -p > film/home.png
-[ -z "$P" ] && { dump > film/home.xml; }
+P=${P:-910 1555}
 [ -f device/finger.sh ] && . device/finger.sh
 
 sh_ settings put secure enabled_accessibility_services $SVC
