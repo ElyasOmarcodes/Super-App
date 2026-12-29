@@ -131,6 +131,7 @@ class ScreenshotTest {
         override fun setAppShield(on: Boolean) = Unit
         override fun setLockShield(on: Boolean) = Unit
         override fun setRule(app: BlockedApp, rule: AppRule) = Unit
+        override fun lockTimed() = Unit
         override fun setAppKeys(app: BlockedApp, keys: Set<UnlockKey>?) = Unit
         override fun setAppRelock(app: BlockedApp, relock: Relock?) = Unit
         override fun setDefaultKeys(keys: Set<UnlockKey>) = Unit
@@ -295,16 +296,15 @@ class ScreenshotTest {
     @Test fun appLockFace() = shot("06_applock_face_only") { gate("Azizi Bank", AppRule.LOCK, setOf(UnlockKey.FACE), LockTheme.PIXEL) }
     @Test fun appLockPhone() = shot("06_applock_phone_only") { gate("Azizi Bank", AppRule.LOCK, setOf(UnlockKey.PHONE), LockTheme.AURORA) }
     @Test fun lockOneUi() = shot("01_lock_oneui") { LockScreen(config.copy(theme = LockTheme.ONEUI), onSubmit = refuse, keys = config.keys, onForgot = {}) }
-    @Test fun oneUiFinger() = oneUi("06_oneui_finger", keys = setOf(UnlockKey.CODE, UnlockKey.FINGER))
-    @Test fun oneUiFace() = oneUi("06_oneui_finger_face")
-    @Test fun oneUiFaceOnly() = oneUi("06_oneui_face_only", keys = setOf(UnlockKey.FACE), sensor = false)
+    @Test fun oneUiPicture() = shot("01_lock_oneui_picture") { LockScreen(config.copy(theme = LockTheme.ONEUI), onSubmit = refuse, keys = config.keys, picture = true) }
+    @Test fun oneUiFailed() = oneUi("06_oneui_failed", keys = setOf(UnlockKey.FINGER), notice = "ډېرې ناسمې هڅې. لږ وروسته بیا هڅه وکړئ.")
     @Test fun oneUiTimed() = oneUi("06_oneui_timed", rule = AppRule.TIMED)
     @Test fun oneUiBlocked() = oneUi("06_oneui_blocked", rule = AppRule.BLOCK)
-    @Test fun oneUiCode() = oneUi("06_oneui_code", typing = true)
-    @Test @Config(qualifiers = "w740dp-h360dp-land") fun oneUiLand() = oneUi("06_oneui_land")
+    @Test fun oneUiCode() = oneUi("06_oneui_code", keys = UnlockKey.entries.toSet(), typing = true)
+    @Test @Config(qualifiers = "w740dp-h360dp-land") fun oneUiLand() = oneUi("06_oneui_land", rule = AppRule.TIMED)
 
     /** The window over a stand-in for the home screen. */
-    private fun oneUi(name: String, rule: AppRule = AppRule.LOCK, keys: Set<UnlockKey> = config.keys, sensor: Boolean = true, typing: Boolean = false) = shot(name) {
+    private fun oneUi(name: String, rule: AppRule = AppRule.LOCK, keys: Set<UnlockKey> = config.keys, typing: Boolean = false, notice: String? = null) = shot(name) {
         LockBackdrop(LockTheme.ONEUI, 0, Modifier.fillMaxSize()) {
             Column(Modifier.fillMaxSize().padding(horizontal = 26.dp, vertical = 60.dp), verticalArrangement = Arrangement.spacedBy(26.dp, Alignment.Bottom)) {
                 listOf(listOf(0xFFE8317A, 0xFF7B2FF7, 0xFFF2F2F2, 0xFF3D8BFF), listOf(0xFF2DB84D, 0xFF1E88E5, 0xFF5E5CE6, 0xFF33343A)).forEach { row ->
@@ -315,8 +315,8 @@ class ScreenshotTest {
             }
         }
         OneUiGate(
-            "Gallery", null, rule, 10, config.copy(theme = LockTheme.ONEUI), keys, hidden = false, notice = null, onHome = {}, onSubmit = refuse,
-            onFinger = {}, onFace = {}, onPhone = {}, onTyping = {}, startTyping = typing, drawSensor = sensor,
+            "Gallery", null, rule, 10, config.copy(theme = LockTheme.ONEUI), keys, hidden = false, typing = typing, notice = notice, onHome = {}, onSubmit = refuse,
+            onAsk = {}, onPhone = {},
         )
     }
 

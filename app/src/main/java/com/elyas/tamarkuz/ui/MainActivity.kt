@@ -35,6 +35,7 @@ import com.elyas.tamarkuz.data.Relock
 import com.elyas.tamarkuz.data.Store
 import com.elyas.tamarkuz.data.UnlockKey
 import com.elyas.tamarkuz.TamarkuzApp
+import com.elyas.tamarkuz.security.Answer
 import com.elyas.tamarkuz.security.Credentials
 import com.elyas.tamarkuz.security.DeviceAuth
 import com.elyas.tamarkuz.security.DeviceLocks
@@ -64,7 +65,7 @@ import com.elyas.tamarkuz.ui.screens.Tab
 import com.elyas.tamarkuz.ui.theme.TamarkuzTheme
 
 /** A request to prove it is the owner before a protection is relaxed. [sensitive] ones may refuse a finger. */
-private data class CodeRequest(val title: String, val sensitive: Boolean, val onOk: () -> Unit)
+private class CodeRequest(val title: String, val sensitive: Boolean, val onOk: () -> Unit)
 
 private enum class Page { SETUP, FORGOT, LOCK, CHANGE_CODE, SHELL }
 
@@ -76,6 +77,9 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
     private var installed by mutableStateOf(emptySet<String>())
     private var locks by mutableStateOf(DeviceLocks())
     private var codeRequest by mutableStateOf<CodeRequest?>(null)
+
+    /** Our own sheet waits while Android's window asks, so there are never two. */
+    private var codeSheet by mutableStateOf(false)
     private var pickInto = PhoneList.WHITE
 
     /** Where the first-run guide starts, or null when it is not running. */
@@ -167,7 +171,7 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
                         )
                     }
                 }
-                codeRequest?.let { req ->
+                codeRequest?.takeIf { codeSheet }?.let { req ->
                     CodeSheet(
                         title = req.title,
                         config = config,
@@ -177,7 +181,7 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
                         },
                         onCancel = { codeRequest = null },
                         initialLockMs = remember { Credentials.lockedFor() },
-                        onPhone = { askPhone(req.title) { approve(req) } },
+                        onPhone = { askInstead(req) },
                     )
                 }
             }
@@ -251,16 +255,38 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
     private fun keysFor(req: CodeRequest) =
         if (req.sensitive && Credentials.config.value.codeForSensitive) setOf(UnlockKey.CODE) else keys
 
-    private fun phoneEntry() = askPhone("تمرکز") { unlocked = true }
+    private fun phoneEntry() = askPhone("تمرکز") { answer, message ->
+        if (answer == Answer.OK) unlocked = true else message?.let(::toast)
+    }
 
-    private fun askPhone(title: String, onOk: () -> Unit) {
+    /** A request put to the finger or face first; the sheet with the code comes only if that is wanted. */
+    private fun askInstead(req: CodeRequest) {
+        codeSheet = false
+        askPhone(req.title) { answer, message ->
+            if (codeRequest !== req) return@askPhone
+            when {
+                answer == Answer.OK -> approve(req)
+                // With the phone's own code allowed there is no button for ours, so closing leads to it.
+                answer == Answer.CANCEL && UnlockKey.PHONE !in keys -> codeRequest = null
+                else -> {
+                    message?.let(::toast)
+                    codeSheet = true
+                }
+            }
+        }
+    }
+
+    private fun askPhone(title: String, onDone: (Answer, String?) -> Unit) {
         if (prompting || isFinishing) return
         prompting = true
-        val shown = DeviceAuth.prompt(this, keys, title) { ok, message ->
+        val shown = DeviceAuth.prompt(this, keys, title) { answer, message ->
             prompting = false
-            if (ok) onOk() else message?.let(::toast)
+            onDone(answer, message)
         }
-        if (shown == null) prompting = false
+        if (shown == null) {
+            prompting = false
+            onDone(Answer.FAILED, null)
+        }
     }
 
     private fun refreshKeys() {
@@ -291,8 +317,8 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
         }
         val request = CodeRequest(title, sensitive, action)
         codeRequest = request
-        // With a finger or face allowed, ask for it straight away; the code stays on screen behind it.
-        if (keysFor(request).size > 1) window.decorView.post { if (codeRequest === request) askPhone(title) { approve(request) } }
+        codeSheet = keysFor(request).none { it.isBiometric }
+        if (!codeSheet) window.decorView.post { if (codeRequest === request) askInstead(request) }
     }
 
     // region ShellActions
@@ -402,6 +428,15 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
     }
 
     override fun setDefaultRelock(relock: Relock) = guarded("د اپونو بیا قفل کېدل") { Store.setLockRelock(relock) }
+
+    override fun lockTimed() {
+        val timed = Store.state.value.apps.filter { it.rule == AppRule.TIMED }
+        guarded("${timed.size} اپونه قفلول") {
+            DeviceAuth.watchEnrolment()
+            timed.forEach { Store.setRule(it.id, AppRule.LOCK) }
+            applyPolicies()
+        }
+    }
 
     /** The same screen that covers the app asks for the app's own keys. */
     override fun openTimed(app: BlockedApp) {

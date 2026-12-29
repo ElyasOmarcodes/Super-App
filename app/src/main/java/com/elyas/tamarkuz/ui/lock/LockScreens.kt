@@ -206,10 +206,11 @@ fun LockScreen(
     onPhone: () -> Unit = {},
     onForgot: (() -> Unit)? = null,
     notice: String? = null,
+    /** Shown for choosing a design, not for opening anything. */
+    picture: Boolean = false,
 ) {
-    var typing by remember(theme) { mutableStateOf(initial.isNotEmpty()) }
-    val phone = keys - UnlockKey.CODE
-    if (theme == LockTheme.ONEUI && phone.isNotEmpty() && !typing) {
+    var typing by remember(theme) { mutableStateOf(!picture) }
+    if (theme == LockTheme.ONEUI && !typing) {
         OneUiEntry(LocalContext.current.packageName, theme, config.photoVersion, keys, onPhone) { typing = true }
         return
     }

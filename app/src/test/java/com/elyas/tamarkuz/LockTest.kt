@@ -8,6 +8,7 @@ import com.elyas.tamarkuz.data.Relock
 import com.elyas.tamarkuz.data.Store
 import com.elyas.tamarkuz.data.UnlockKey
 import com.elyas.tamarkuz.security.DeviceLocks
+import com.elyas.tamarkuz.service.LaunchGuess
 import com.elyas.tamarkuz.service.LockSession
 import com.elyas.tamarkuz.security.CodeRules
 import com.elyas.tamarkuz.security.Credentials
@@ -150,6 +151,34 @@ class LockTest {
         assertFalse(see("home", 10_021_000))
         assertTrue("never came back to it: that was a real leave", see("home", 10_026_000))
         assertFalse(opens("bank", 10_026_500))
+    }
+
+    @Test fun aReturnIsWaitedFor() {
+        val s = LockSession()
+        val relockOf = { _: String -> Relock.NOW }
+        s.unlock("bank", 0)
+        s.moved("bank", 500, false, relockOf)
+        assertFalse(s.awaitingReturn(900_000))
+        s.moved("camera", 900_000, false, relockOf)
+        assertTrue("keep looking, or the return is missed", s.awaitingReturn(902_500))
+        s.moved("bank", 902_500, false, relockOf)
+        assertFalse(s.awaitingReturn(905_000))
+        assertTrue("fifteen minutes later, still inside", s.isOpen("bank", 1_900_000, Relock.NOW))
+        s.moved("home", 1_900_000, true, relockOf)
+        assertFalse("closed: nothing to wait for", s.awaitingReturn(1_900_100))
+    }
+
+    @Test fun aTapTellsWhichAppIsOpening() {
+        val labels = mapOf("hod" to "com.hod", "tiktok" to "com.tiktok", "ګالري" to "com.gallery")
+        fun tap(vararg text: String, spoken: String? = null) = LaunchGuess.match(text.toList(), spoken, labels)
+        assertEquals("com.hod", tap("Hod"))
+        assertEquals("com.gallery", tap("\u200fګالري\u200f"))
+        assertEquals("com.hod", tap(spoken = "Hod, 3 notifications"))
+        assertEquals("com.hod", tap(spoken = "Hod، ۳ خبرتیاوې"))
+        assertNull("another app that only begins the same", tap("Hodhod"))
+        assertNull(tap(spoken = "Hod market"))
+        assertNull(tap("Search"))
+        assertNull(tap())
     }
 
     @Test fun relockTimeRunsFromClosing() {

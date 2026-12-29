@@ -148,6 +148,13 @@ fun AppsScreen(locked: Boolean, state: AppState, setup: SetupStatus, installed: 
             }
         }
 
+        val timed = state.apps.count { it.rule == AppRule.TIMED }
+        if (locked && timed > 0) item {
+            NeedCard(
+                "$timed اپونه محدود وخت لري", "دا له ${state.unlockMinutes} دقیقو وروسته بندېږي، که څه هم پکې یاست. که یوازې قفل غواړئ، ټک وکړئ.", "قفل کړه", actions::lockTimed,
+            )
+        }
+
         val mine = if (locked) state.locked else state.blocked
         val (here, absent) = mine.partition { it.installedPkg(installed) != null }
         if (mine.isEmpty()) item { EmptyApps(locked) }
@@ -249,15 +256,39 @@ fun AppPage(id: String, state: AppState, installed: Set<String>, locks: DeviceLo
             }
         }
         item {
-            Section("کله چې دا اپ خلاصېږي") {
-                listOf(
-                    AppRule.OPEN to "هیڅ محدودیت نشته",
-                    AppRule.LOCK to "په کیلي خلاصېږي، او تر هغه خلاص وي چې کار پکې کوئ",
-                    AppRule.TIMED to "له ${state.unlockMinutes} دقیقو وروسته بندېږي، که څه هم کار پکې کوئ",
-                    AppRule.BLOCK to "هیڅ نه خلاصېږي، حتی په کوډ",
-                ).forEachIndexed { i, (rule, text) ->
-                    if (i > 0) GroupDivider()
-                    ChoiceRow(ruleIcon(rule), ruleTint(rule), rule.label, text, app.rule == rule) { actions.setRule(app, rule) }
+            val blocked = app.rule == AppRule.TIMED || app.rule == AppRule.BLOCK
+            Section("دا اپ") {
+                ChoiceRow(ruleIcon(AppRule.OPEN), ruleTint(AppRule.OPEN), "خلاص", "هیڅ محدودیت نشته", app.rule == AppRule.OPEN) { actions.setRule(app, AppRule.OPEN) }
+                GroupDivider()
+                ChoiceRow(
+                    ruleIcon(AppRule.LOCK), ruleTint(AppRule.LOCK), "قفل", "په کیلي خلاصېږي. تر څو چې پکې یاست، بیا نه قفلېږي", app.rule == AppRule.LOCK,
+                ) { actions.setRule(app, AppRule.LOCK) }
+                GroupDivider()
+                ChoiceRow(ruleIcon(AppRule.BLOCK), ruleTint(AppRule.BLOCK), "بند", "د تمرکز لپاره، چې وخت مو ونه خوري", blocked) {
+                    if (!blocked) actions.setRule(app, AppRule.BLOCK)
+                }
+            }
+        }
+        if (app.rule == AppRule.TIMED || app.rule == AppRule.BLOCK) item {
+            Section("څومره بند وي؟") {
+                ChoiceRow(ruleIcon(AppRule.BLOCK), ruleTint(AppRule.BLOCK), "مطلق بند", "هیڅ نه خلاصېږي، حتی په کوډ", app.rule == AppRule.BLOCK) {
+                    actions.setRule(app, AppRule.BLOCK)
+                }
+                GroupDivider()
+                ChoiceRow(
+                    ruleIcon(AppRule.TIMED), ruleTint(AppRule.TIMED), "محدود وخت", "په کیلي خلاصېږي، خو له ${state.unlockMinutes} دقیقو وروسته بېرته بندېږي",
+                    app.rule == AppRule.TIMED,
+                ) { actions.setRule(app, AppRule.TIMED) }
+                if (app.rule == AppRule.TIMED) {
+                    GroupDivider()
+                    Column(Modifier.padding(14.dp)) {
+                        SegmentedPill(
+                            minuteOptions.map { "$it دقیقې" }, minuteOptions.indexOf(state.unlockMinutes).coerceAtLeast(0),
+                            onSelect = { actions.setUnlockMinutes(minuteOptions[it]) },
+                        )
+                        VSpace(8.dp)
+                        Text("دا وخت د ټولو «محدود وخت» اپونو لپاره یو دی.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
                 }
             }
         }
@@ -351,7 +382,7 @@ private fun RelockRows(selected: Relock?, general: Relock, onPick: (Relock?) -> 
 /** What every locked app does unless it has its own choice. */
 @Composable
 fun AppDefaultsPage(state: AppState, locks: DeviceLocks, actions: ShellActions, insets: PaddingValues) {
-    SubPage("د اپونو عمومي انتخاب", "دا د ټولو اپونو لپاره دي. هر اپ خپل جلا انتخاب هم درلودای شي: اپونه ← اپ.", insets, actions::back) {
+    SubPage("د اپونو د قفل تنظیمات", "دا د ټولو قفل اپونو لپاره دي. تر څو چې په اپ کې یاست، هېڅکله نه قفلېږي. هر اپ خپل جلا انتخاب هم درلودای شي.", insets, actions::back) {
         item {
             Section("اپونه په څه خلاصېږي؟") { KeyRows(state.lockKeys, locks, actions::enrol, actions::setDefaultKeys) }
         }
@@ -360,16 +391,6 @@ fun AppDefaultsPage(state: AppState, locks: DeviceLocks, actions: ShellActions, 
                 Relock.entries.forEachIndexed { i, r ->
                     if (i > 0) GroupDivider()
                     ChoiceRow(Icons.Rounded.Schedule, Brand.Sky, r.label, null, state.lockRelock == r) { actions.setDefaultRelock(r) }
-                }
-            }
-        }
-        item {
-            Section("«محدود وخت» اپونه څو دقیقې خلاص وي؟") {
-                Box(Modifier.padding(14.dp)) {
-                    SegmentedPill(
-                        minuteOptions.map { "$it" }, minuteOptions.indexOf(state.unlockMinutes).coerceAtLeast(0),
-                        onSelect = { actions.setUnlockMinutes(minuteOptions[it]) },
-                    )
                 }
             }
         }

@@ -15,6 +15,7 @@ import android.widget.Toast
 import androidx.core.content.ContextCompat
 import com.elyas.tamarkuz.R
 import com.elyas.tamarkuz.data.AppRule
+import com.elyas.tamarkuz.data.AppState
 import com.elyas.tamarkuz.data.Relock
 import com.elyas.tamarkuz.data.Store
 import com.elyas.tamarkuz.ui.BlockActivity
@@ -45,7 +46,10 @@ class AppBlockerService : AccessibilityService() {
             when (intent.action) {
                 Intent.ACTION_SCREEN_OFF -> runCatching { screenOff() }
                 // The app that was open before the screen went off may come back without announcing itself.
-                Intent.ACTION_USER_PRESENT -> lookAgain(250)
+                Intent.ACTION_USER_PRESENT -> {
+                    labelsOf = null
+                    lookAgain(250)
+                }
             }
         }
     }
@@ -74,17 +78,21 @@ class AppBlockerService : AccessibilityService() {
         if (pkg == packageName) return
         if (pkg == null || isOverlay(pkg)) {
             // The shade or the keyboard lies on top; what is under it will show soon.
-            if (retries++ < 20) lookAgain(1_000)
+            if (retries++ < 20) lookAgain(1_000) else if (session.awaitingReturn(SystemClock.elapsedRealtime())) lookAgain(2_500)
             return
         }
         retries = 0
-        enforce(pkg)
-        val settled = session.moved(pkg, SystemClock.elapsedRealtime(), pkg == homePackage, ::relockOf)
+        enforce(pkg, seen = true)
+        val now = SystemClock.elapsedRealtime()
+        val settled = session.moved(pkg, now, pkg == homePackage, ::relockOf)
         if (!settled) lookAgain(1_000)
+        // Not every return is announced. Missing one would lock the app while it is in use.
+        else if (session.awaitingReturn(now)) lookAgain(2_500)
     }
 
     override fun onServiceConnected() {
         super.onServiceConnected()
+        contentWatched = null
         Store.init(applicationContext)
         homePackage = runCatching {
             packageManager.resolveActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME), 0)
@@ -98,6 +106,7 @@ class AppBlockerService : AccessibilityService() {
         )
         Notifications.cancel(this, Notifications.ID_ALERT_APPS)
         CallGuardService.sync(this)
+        runCatching { labels(Store.state.value) }
     }
 
     override fun onDestroy() {
@@ -120,6 +129,14 @@ class AppBlockerService : AccessibilityService() {
             return
         }
         val state = Store.state.value
+        watchContent(state.strictMode)
+        if (event.eventType == AccessibilityEvent.TYPE_VIEW_CLICKED) {
+            // The app itself takes a moment to appear; its lock need not wait for that.
+            if (pkg == homePackage || pkg in launchers) {
+                LaunchGuess.match(event.text, event.contentDescription, labels(state))?.let(::enforce)
+            }
+            return
+        }
 
         if (state.strictMode && StrictGuard.watches(pkg, homePackage)) {
             // Content changes come in bursts; a new window is always checked.
@@ -143,9 +160,13 @@ class AppBlockerService : AccessibilityService() {
         }
     }
 
-    /** Applies the rule of [pkg], which has come to the front. */
-    private fun enforce(pkg: String) {
+    /**
+     * Applies the rule of [pkg], which is coming to the front. Some launchers start the app only after
+     * our screen is up, so shortly after covering it we look again; [seen] means it really is on top.
+     */
+    private fun enforce(pkg: String, seen: Boolean = false) {
         val now = SystemClock.elapsedRealtime()
+        val settling = pkg == lastPkg && now - lastBlockAt < if (seen) SEEN_MS else SETTLE_MS
         if (pkg == homePackage) return
         val state = Store.state.value
         val app = state.appFor(pkg) ?: return
@@ -154,9 +175,9 @@ class AppBlockerService : AccessibilityService() {
             AppRule.LOCK -> {
                 // The setup guide itself sends the owner into Settings.
                 if (session.isOpen(pkg, now, state.relockFor(app)) || StrictGuard.onOwnTrip(pkg)) return
-                if (pkg != lastPkg || now - lastBlockAt >= 300) cover(app.id, pkg, now)
+                if (!settling) cover(app.id, pkg, now, force = seen)
                 // A splash screen may be followed by the real screen, on top of ours. Look again until it stays covered.
-                lookAgain(600)
+                lookAgain(if (settling) 200 else SEEN_MS)
             }
             AppRule.TIMED, AppRule.BLOCK -> {
                 val until = state.unlockedUntil[app.id] ?: 0L
@@ -165,17 +186,21 @@ class AppBlockerService : AccessibilityService() {
                     lookAgain(until - System.currentTimeMillis() + 500)
                     return
                 }
-                if (pkg == lastPkg && now - lastBlockAt < 700) return
-                Store.countBlockedOpen()
-                cover(app.id, pkg, now, goHome = true)
+                if (!settling) {
+                    if (pkg != lastPkg || now - lastBlockAt >= 2_000) Store.countBlockedOpen()
+                    cover(app.id, pkg, now, goHome = true, force = seen)
+                }
+                lookAgain(if (settling) 200 else SEEN_MS)
             }
         }
     }
 
     /** Puts our screen in front; with [goHome] the app itself goes away first, and home is what lies behind. */
-    private fun cover(appId: String, pkg: String, now: Long, goHome: Boolean = false) {
+    private fun cover(appId: String, pkg: String, now: Long, goHome: Boolean = false, force: Boolean = false) {
         lastPkg = pkg
         lastBlockAt = now
+        // Already asking for this very app: sending home first would only make our screen start over.
+        if (!force && BlockActivity.onScreen == pkg) return
         val screen = BlockActivity.intent(this, appId, pkg)
         // Started one after the other, so home can never land on top of our screen.
         if (goHome || BlockActivity.isWindow(screen)) runCatching {
@@ -189,6 +214,32 @@ class AppBlockerService : AccessibilityService() {
         handler.postDelayed(recheck, delayMs)
     }
 
+    /** Reading what other windows show is for strict mode alone. */
+    private fun watchContent(on: Boolean) {
+        if (on == contentWatched) return
+        val info = serviceInfo ?: return
+        val types = info.eventTypes
+        val want = if (on) types or AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED else types and AccessibilityEvent.TYPE_WINDOW_CONTENT_CHANGED.inv()
+        if (want != types) serviceInfo = info.apply { eventTypes = want }
+        contentWatched = on
+    }
+
+    private var contentWatched: Boolean? = null
+
+    private var labelsOf: AppState? = null
+    private var labels = emptyMap<String, String>()
+
+    /** The names the guarded apps go by on the home screen. */
+    private fun labels(state: AppState): Map<String, String> {
+        if (labelsOf?.apps !== state.apps) {
+            labels = state.apps.filter { it.rule != AppRule.OPEN }.flatMap { it.packages }.mapNotNull { pkg ->
+                runCatching { packageManager.run { LaunchGuess.key(getApplicationLabel(getApplicationInfo(pkg, 0))) } to pkg }.getOrNull()
+            }.toMap()
+            labelsOf = state
+        }
+        return labels
+    }
+
     private fun relockOf(pkg: String): Relock =
         Store.state.value.run { apps.firstOrNull { pkg in it.packages }?.let(::relockFor) ?: Relock.NOW }
 
@@ -199,6 +250,13 @@ class AppBlockerService : AccessibilityService() {
     override fun onInterrupt() = Unit
 
     private companion object {
+        /** How long our screen may take to settle over an app that is just starting. */
+        const val SETTLE_MS = 900L
+        const val SEEN_MS = 450L
+
+        /** Other places on a Samsung phone that open apps: the search and the edge panel. */
+        val launchers = setOf("com.sec.android.app.launcher", "com.samsung.android.app.galaxyfinder", "com.samsung.android.app.appsedge")
+
         val overlays = setOf(
             "android",
             "com.android.systemui",

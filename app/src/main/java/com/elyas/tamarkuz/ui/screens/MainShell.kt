@@ -94,6 +94,8 @@ interface ShellActions {
     fun setAppShield(on: Boolean)
     fun setLockShield(on: Boolean)
     fun setRule(app: BlockedApp, rule: AppRule)
+    /** Turns every time-limited app into a locked one, which never closes while in use. */
+    fun lockTimed()
     fun setAppKeys(app: BlockedApp, keys: Set<UnlockKey>?)
     fun setAppRelock(app: BlockedApp, relock: Relock?)
     fun setDefaultKeys(keys: Set<UnlockKey>)

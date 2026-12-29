@@ -7,7 +7,6 @@ import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricManager.Authenticators
 import android.hardware.biometrics.BiometricPrompt
-import android.hardware.fingerprint.FingerprintManager
 import android.os.Build
 import android.os.CancellationSignal
 import android.security.keystore.KeyGenParameterSpec
@@ -18,6 +17,19 @@ import java.security.KeyStore
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+
+/** How Android's prompt ended. */
+enum class Answer {
+    OK,
+    /** The owner would rather type the code. */
+    CODE,
+    /** Closed by the owner. */
+    CANCEL,
+    /** Android took it away by itself, as when the screen goes dark. */
+    GONE,
+    /** Refused, for example after too many wrong fingers. */
+    FAILED,
+}
 
 /** What this phone can offer besides the app's own code. */
 data class DeviceLocks(
@@ -92,16 +104,18 @@ object DeviceAuth {
 
     /**
      * Shows Android's prompt for the phone-side keys among [keys], which must come from [effective].
-     * [onDone] gets a message when Android itself refused, for example after too many wrong fingers.
+     * One window takes a finger and a face alike. A sensor under the glass answers to no other: Android draws
+     * its own window even for the old FingerprintManager (FingerprintService.authenticateWithPrompt), so ours
+     * must not stand behind it as a second one.
      */
     @Suppress("DEPRECATION")
-    fun prompt(activity: Activity, keys: Set<UnlockKey>, title: String, onDone: (Boolean, String?) -> Unit): CancellationSignal? {
+    fun prompt(activity: Activity, keys: Set<UnlockKey>, title: String, onDone: (Answer, String?) -> Unit): CancellationSignal? {
         val bio = keys.any { it.isBiometric }
         val phone = UnlockKey.PHONE in keys
         if (!bio && !phone) return null
         val builder = BiometricPrompt.Builder(activity)
             .setTitle(title)
-            .setSubtitle(if (bio) "خپل ځان وپېژنئ" else "د تلیفون خپل قفل خلاص کړئ")
+            .setSubtitle(if (bio) "خپل هویت تایید کړئ" else "د تلیفون خپل قفل خلاص کړئ")
             // A face is recognised without a touch; do not ask for one more tap.
             .setConfirmationRequired(false)
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
@@ -119,49 +133,20 @@ object DeviceAuth {
         }
         // Android refuses a cancel button when the phone's own lock is one of the choices.
         if (!phone) {
-            builder.setNegativeButton(if (UnlockKey.CODE in keys) "کوډ لیکم" else "لغوه", activity.mainExecutor) { _, _ -> onDone(false, null) }
+            val code = UnlockKey.CODE in keys
+            builder.setNegativeButton(if (code) "کوډ وکاروئ" else "لغوه", activity.mainExecutor) { _, _ -> onDone(if (code) Answer.CODE else Answer.CANCEL, null) }
         }
 
         val cancel = CancellationSignal()
         return runCatching {
             builder.build().authenticate(cancel, activity.mainExecutor, object : BiometricPrompt.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onDone(true, null)
-                override fun onAuthenticationError(code: Int, message: CharSequence?) {
-                    val quiet = code == BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED || code == BiometricPrompt.BIOMETRIC_ERROR_CANCELED
-                    onDone(false, message?.toString()?.takeUnless { quiet })
+                override fun onAuthenticationSucceeded(result: BiometricPrompt.AuthenticationResult) = onDone(Answer.OK, null)
+                override fun onAuthenticationError(code: Int, message: CharSequence?) = when (code) {
+                    BiometricPrompt.BIOMETRIC_ERROR_USER_CANCELED -> onDone(Answer.CANCEL, null)
+                    BiometricPrompt.BIOMETRIC_ERROR_CANCELED -> onDone(Answer.GONE, null)
+                    else -> onDone(Answer.FAILED, message?.toString())
                 }
             })
-            cancel
-        }.getOrNull()
-    }
-
-    /**
-     * Listens for a finger without covering our own window. Android decides whether to add a window:
-     * for sensors under the glass or in the power button it shows its own (FingerprintService,
-     * authenticateWithPrompt), which the caller notices by losing the focus.
-     */
-    @Suppress("DEPRECATION")
-    fun listen(context: Context, onOk: () -> Unit, onHint: (String) -> Unit, onStopped: (String?) -> Unit): CancellationSignal? {
-        val manager = context.getSystemService(FingerprintManager::class.java) ?: return null
-        val cancel = CancellationSignal()
-        return runCatching {
-            if (!manager.isHardwareDetected || !manager.hasEnrolledFingerprints()) return null
-            manager.authenticate(null, cancel, 0, object : FingerprintManager.AuthenticationCallback() {
-                override fun onAuthenticationSucceeded(result: FingerprintManager.AuthenticationResult?) = onOk()
-                override fun onAuthenticationFailed() = onHint("ګوته ونه پېژندل شوه. بیا یې سکن کړئ.")
-                override fun onAuthenticationHelp(code: Int, text: CharSequence?) {
-                    text?.toString()?.takeIf { it.isNotBlank() }?.let(onHint)
-                }
-
-                override fun onAuthenticationError(code: Int, text: CharSequence?) = onStopped(
-                    when (code) {
-                        FingerprintManager.FINGERPRINT_ERROR_CANCELED, FingerprintManager.FINGERPRINT_ERROR_USER_CANCELED -> null
-                        FingerprintManager.FINGERPRINT_ERROR_TIMEOUT -> "ګوته ونه لیدل شوه."
-                        FingerprintManager.FINGERPRINT_ERROR_LOCKOUT -> "ډېرې ناسمې هڅې. لږ وروسته بیا هڅه وکړئ."
-                        else -> text?.toString()
-                    }
-                )
-            }, null)
             cancel
         }.getOrNull()
     }

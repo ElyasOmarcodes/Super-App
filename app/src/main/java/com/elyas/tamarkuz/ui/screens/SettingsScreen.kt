@@ -108,7 +108,7 @@ fun SettingsScreen(state: AppState, setup: SetupStatus, lock: LockConfig, action
                 GroupDivider()
                 Link(Icons.Rounded.Palette, Brand.Magenta, "د قفل بڼه", "اوس: ${lock.theme.title}") { actions.open(Route.Design) }
                 GroupDivider()
-                Link(Icons.Rounded.AppRegistration, Brand.Sky, "د اپونو عمومي انتخاب", "اپونه خلاصېږي په: ${keysText(state.lockKeys)}") { actions.open(Route.AppDefaults) }
+                Link(Icons.Rounded.AppRegistration, Brand.Sky, "د اپونو د قفل تنظیمات", "اپونه خلاصېږي په: ${keysText(state.lockKeys)}") { actions.open(Route.AppDefaults) }
             }
         }
         item {
@@ -521,7 +521,7 @@ private fun GuideStep(n: Int, text: String) {
 @Composable
 private fun ThemePreview(theme: LockTheme, config: LockConfig, onUse: () -> Unit, onClose: () -> Unit) {
     Box(Modifier.fillMaxSize()) {
-        LockScreen(config, theme = theme, keys = if (theme == LockTheme.ONEUI) setOf(UnlockKey.CODE, UnlockKey.FINGER, UnlockKey.FACE) else setOf(UnlockKey.CODE), onSubmit = { EntryReply(false, "دا یوازې کتنه ده") })
+        LockScreen(config, theme = theme, picture = true, keys = if (theme == LockTheme.ONEUI) setOf(UnlockKey.CODE, UnlockKey.FINGER, UnlockKey.FACE) else setOf(UnlockKey.CODE), onSubmit = { EntryReply(false, "دا یوازې کتنه ده") })
         Row(
             Modifier.align(Alignment.BottomCenter).navigationBarsPadding().padding(14.dp).clip(RoundedCornerShape(26.dp))
                 .background(MaterialTheme.colorScheme.surface.copy(alpha = 0.94f)).padding(horizontal = 14.dp, vertical = 6.dp),

@@ -227,8 +227,10 @@ private fun scanText(keys: Set<UnlockKey>) = when {
 }
 
 /**
- * A locked, timed or blocked app, asked for over the home screen.
- * [hidden] while Android shows a window of its own, so there are never two.
+ * A locked, timed or blocked app, asked for over the home screen. With a
+ * finger or a face it stays [hidden]: Android's window is the one that asks,
+ * and on a Samsung phone that is this very design. What is left for us are the
+ * code page, and the cards that need no key.
  */
 @Composable
 fun OneUiGate(
@@ -239,69 +241,55 @@ fun OneUiGate(
     config: LockConfig,
     keys: Set<UnlockKey>,
     hidden: Boolean,
+    typing: Boolean,
     notice: String?,
     onHome: () -> Unit,
     onSubmit: suspend (String) -> EntryReply,
-    onFinger: () -> Unit,
-    onFace: () -> Unit,
+    /** Begin asking, whichever way comes first. */
+    onAsk: () -> Unit,
+    /** From the code page to the phone's own locks. */
     onPhone: () -> Unit,
-    onTyping: () -> Unit,
     initialLockMs: Long = 0,
-    startTyping: Boolean = false,
-    /** Only for pictures: on a real phone Android itself lights up the sensor. */
-    drawSensor: Boolean = false,
 ) {
-    var typing by remember { mutableStateOf(startTyping) }
-    var asking by remember { mutableStateOf(rule == AppRule.LOCK) }
+    val phone = keys - UnlockKey.CODE
     if (typing) {
         LockFrame(config.theme, config.photoVersion) { keySize, roomy ->
             AppIcon(pkg, appLabel, config.theme.accent, size = if (roomy) 60.dp else 44.dp)
             VSpace(14.dp)
             Text(appLabel, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
             VSpace(4.dp)
-            Text("خپل کوډ ولیکئ", color = Color.White.copy(alpha = 0.85f), fontSize = 15.sp)
+            Text(notice ?: "خپل کوډ ولیکئ", color = Color.White.copy(alpha = 0.85f), fontSize = 15.sp, textAlign = TextAlign.Center)
             VSpace(26.dp)
-            LockPanel(config.type, config.length, config.theme, onSubmit, shuffle = config.shuffle, initialLockMs = initialLockMs, keySize = keySize)
+            LockPanel(
+                config.type, config.length, config.theme, onSubmit, shuffle = config.shuffle, initialLockMs = initialLockMs, keySize = keySize,
+                onPhone = onAsk.takeIf { phone.any { it.isBiometric } } ?: onPhone.takeIf { phone.isNotEmpty() }, phoneIcon = phoneKeyIcon(phone),
+            )
             VSpace(10.dp)
+            if (UnlockKey.PHONE in phone && phone.size > 1) Tap("د تلیفون خپل کوډ وکاروئ", onPhone, underline = false, color = Color.White)
             Tap("لغوه", onHome, underline = true, color = Color.White)
         }
         return
     }
-    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.16f)))
     if (hidden) return
-    val typeCode: Pair<String, () -> Unit>? = when {
-        UnlockKey.CODE in keys -> "کوډ وکاروئ" to { onTyping(); typing = true }
-        UnlockKey.PHONE in keys -> "د تلیفون کوډ وکاروئ" to onPhone
-        else -> null
-    }
-    val finger = UnlockKey.FINGER in keys
-    val face = UnlockKey.FACE in keys
-    OneUiStage(onSensor = onFinger.takeIf { drawSensor && finger && asking }, onOutside = onHome) { m ->
-        when {
-            rule == AppRule.BLOCK -> OneUiCard(
+    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.16f)))
+    OneUiStage(onSensor = null, onOutside = onHome) { m ->
+        when (rule) {
+            AppRule.BLOCK -> OneUiCard(
                 pkg, appLabel, "دا اپ بند دی", "دا د تمرکز وخت دی.", glyph = false, onGlyph = {}, middle = null, link = "سمه ده" to onHome, modifier = m,
             )
-            !asking -> OneUiCard(
-                pkg, appLabel, "دا اپ بند دی", "یوازې د $unlockMinutes دقیقو لپاره خلاصېږي.", glyph = false, onGlyph = {},
-                middle = "بېرته مطالعې ته" to onHome,
-                link = "زه یې خلاصول غواړم" to { asking = true; if (finger) onFinger() else if (face) onFace() }, modifier = m,
+            AppRule.TIMED -> OneUiCard(
+                pkg, appLabel, "دا اپ بند دی", notice ?: "یوازې د $unlockMinutes دقیقو لپاره خلاصېږي.", glyph = false, onGlyph = {},
+                middle = "بېرته مطالعې ته" to onHome, link = "زه یې خلاصول غواړم" to onAsk, modifier = m,
             )
             else -> OneUiCard(
-                pkg, appLabel, "خپل هویت تایید کړئ", notice ?: scanText(keys),
-                glyph = finger && face, onGlyph = onFinger,
-                middle = when {
-                    face -> (if (finger) "د مخ پېژندنه وکاروئ" else "بیا مخ وښایئ") to onFace
-                    // Under-screen sensors listen by themselves; this is for after a refusal.
-                    finger && notice != null -> "ګوته بیا وآزمویئ" to onFinger
-                    else -> null
-                },
-                link = typeCode, modifier = m,
+                pkg, appLabel, "خپل هویت تایید کړئ", notice ?: scanText(keys), glyph = false, onGlyph = {},
+                middle = "بیا وآزمویئ" to onAsk, link = "لغوه" to onHome, modifier = m,
             )
         }
     }
 }
 
-/** The same card in front of Tamarkuz itself. */
+/** A picture of the whole window, for choosing a design. */
 @Composable
 fun OneUiEntry(pkg: String?, theme: LockTheme, photoVersion: Long, keys: Set<UnlockKey>, onPhone: () -> Unit, onType: () -> Unit) {
     LockBackdrop(theme, photoVersion, Modifier.fillMaxSize()) {

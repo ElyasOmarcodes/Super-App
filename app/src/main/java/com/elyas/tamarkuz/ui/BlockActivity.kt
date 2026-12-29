@@ -8,7 +8,6 @@ import com.elyas.tamarkuz.ui.lock.OneUiGate
 import com.elyas.tamarkuz.ui.lock.LockTheme
 import com.elyas.tamarkuz.ui.lock.EntryReply
 import android.os.SystemClock
-import android.os.CancellationSignal
 import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
@@ -26,6 +25,7 @@ import com.elyas.tamarkuz.data.AppRule
 import com.elyas.tamarkuz.data.BlockedApp
 import com.elyas.tamarkuz.data.Store
 import com.elyas.tamarkuz.data.UnlockKey
+import com.elyas.tamarkuz.security.Answer
 import com.elyas.tamarkuz.security.Credentials
 import com.elyas.tamarkuz.security.DeviceAuth
 import com.elyas.tamarkuz.security.Verdict
@@ -52,13 +52,11 @@ open class BlockActivity : ComponentActivity() {
 
     /** The phone's own prompt opens by itself once per visit; after that, on request. */
     private var prompted = false
+    private var retries = 0
 
-    /** Listening for a finger behind our own window; see [DeviceAuth.listen]. */
-    private var listening: CancellationSignal? = null
-
-    /** Android answers a finger with a window of its own on this phone; ours steps aside meanwhile. */
-    private var systemWindow by mutableStateOf(false)
-    private var typing = false
+    /** The window over home shows nothing of its own while Android asks: there is only ever one window. */
+    private var asking by mutableStateOf(false)
+    private var typing by mutableStateOf(false)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -78,15 +76,9 @@ open class BlockActivity : ComponentActivity() {
                     val lockMs = remember { Credentials.lockedFor() }
                     if (overHome) OneUiGate(
                         appLabel = labelOf(now), pkg = now.pkg, rule = now.app.rule, unlockMinutes = state.unlockMinutes,
-                        config = config, keys = now.keys, hidden = systemWindow, notice = notice,
-                        onHome = ::goHome, onSubmit = submit,
-                        onFinger = { listen(now) },
-                        onFace = { askPhone(now, now.keys - UnlockKey.FINGER - UnlockKey.PHONE) },
-                        onPhone = { askPhone(now, setOf(UnlockKey.PHONE)) },
-                        onTyping = {
-                            typing = true
-                            stopListening()
-                        },
+                        config = config, keys = now.keys, hidden = asking, typing = typing, notice = notice,
+                        onHome = ::goHome, onSubmit = submit, onAsk = { askOverHome(now) },
+                        onPhone = { askPhone(now, now.keys - UnlockKey.CODE - (if (UnlockKey.PHONE in now.keys) setOf(UnlockKey.FINGER, UnlockKey.FACE) else emptySet())) },
                         initialLockMs = lockMs,
                     ) else BlockScreen(
                         appLabel = labelOf(now),
@@ -127,81 +119,37 @@ open class BlockActivity : ComponentActivity() {
         val app = if (config.isSet || config.legacy) found else found.copy(rule = AppRule.BLOCK)
         notice = null
         prompted = false
-        typing = false
-        stopListening()
+        retries = 0
         val chosen = state.keysFor(app)
         val keys = DeviceAuth.effective(chosen, DeviceAuth.available(this))
         if (UnlockKey.CODE in keys && UnlockKey.CODE !in chosen) notice = "د تلیفون په ګوتو یا مخ کې بدلون راغلی. یو ځل خپل کوډ ولیکئ."
-        target = Target(app, pkg, keys)
+        val now = Target(app, pkg, keys)
+        target = now
+        // Nothing but the code to ask for: straight to it, as there is no window of Android's to wait for.
+        typing = overHome && app.rule == AppRule.LOCK && !asksPhoneFirst(now)
+        asking = overHome && app.rule == AppRule.LOCK && !typing
+        if (lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) onScreen = pkg
+    }
+
+    override fun onStart() {
+        super.onStart()
+        onScreen = target?.pkg
     }
 
     override fun onResume() {
         super.onResume()
-        // Over home, wait for the focus: losing it is how a window of Android's own is noticed.
-        if (!overHome || hasWindowFocus()) askByItself()
-    }
-
-    private fun askByItself() {
         val now = target ?: return
-        if (now.app.rule != AppRule.LOCK || prompting || prompted || now.keys.none { it != UnlockKey.CODE }) return
+        if (now.app.rule != AppRule.LOCK || prompting || prompted || typing || !asksPhoneFirst(now)) return
         prompted = true
-        window.decorView.post { if (overHome) askOverHome(now) else askPhone(now) }
+        window.decorView.post { askByItself(now) }
     }
 
-    override fun onPause() {
-        super.onPause()
-        stopListening()
-    }
-
-    override fun onWindowFocusChanged(hasFocus: Boolean) {
-        super.onWindowFocusChanged(hasFocus)
-        systemWindow = !hasFocus && (listening != null || prompting)
-        if (overHome && hasFocus && lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) askByItself()
-    }
-
-    private fun askOverHome(now: Target) {
-        when {
-            UnlockKey.FINGER in now.keys -> listen(now)
-            UnlockKey.FACE in now.keys -> askPhone(now, now.keys - UnlockKey.PHONE)
-            else -> askPhone(now)
-        }
-    }
-
-    private fun listen(now: Target) {
-        if (isFinishing || typing) return
-        stopListening()
-        var mine: CancellationSignal? = null
-        mine = DeviceAuth.listen(
-            this,
-            onOk = {
-                listening = null
-                if (target === now) letIn(now)
-            },
-            onHint = { notice = it },
-            onStopped = { message ->
-                // A cancelled round may report back after the next one has begun.
-                if (listening === mine) {
-                    listening = null
-                    systemWindow = false
-                    notice = message
-                }
-            },
-        )
-        listening = mine
-        // No old-style access to the sensor on this phone: Android's own prompt does it.
-        if (mine == null) askPhone(now, now.keys - UnlockKey.PHONE)
-    }
-
-    private fun stopListening() {
-        val round = listening ?: return
-        listening = null
-        systemWindow = false
-        round.cancel()
-    }
+    private fun askByItself(now: Target) = if (overHome) askOverHome(now) else askPhone(now)
 
     override fun onStop() {
         super.onStop()
         if (isChangingConfigurations) return
+        if (onScreen == target?.pkg) onScreen = null
         // The dark screen: stay on top of the app, and ask again when the light comes back.
         if (getSystemService(PowerManager::class.java)?.isInteractive == false) {
             prompted = false
@@ -212,21 +160,59 @@ open class BlockActivity : ComponentActivity() {
         if (!prompting) finish()
     }
 
+    override fun onDestroy() {
+        if (isFinishing && onScreen == target?.pkg) onScreen = null
+        super.onDestroy()
+    }
+
+    /** A finger or a face is quicker than the code; the phone's own code is not, so it waits to be asked for. */
+    private fun asksPhoneFirst(now: Target) = now.keys.any { it.isBiometric } || UnlockKey.CODE !in now.keys
+
+    private fun askOverHome(now: Target) {
+        when {
+            !asksPhoneFirst(now) -> typing = true
+            // The phone's own code would take the place of the button that leads to ours.
+            UnlockKey.CODE in now.keys -> askPhone(now, now.keys - UnlockKey.PHONE)
+            else -> askPhone(now)
+        }
+    }
+
     private fun askPhone(now: Target, keys: Set<UnlockKey> = now.keys) {
         if (prompting || isFinishing) return
-        stopListening()
         prompting = true
-        val shown = DeviceAuth.prompt(this, keys, "${labelOf(now)} خلاصول") { ok, message ->
+        asking = true
+        val shown = DeviceAuth.prompt(this, keys, labelOf(now)) { answer, message ->
             prompting = false
-            systemWindow = false
-            notice = message
-            val away = !lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)
-            when {
-                ok -> letIn(now)
-                away && getSystemService(PowerManager::class.java)?.isInteractive != false -> finish()
-            }
+            answered(now, answer, message)
         }
-        if (shown == null) prompting = false
+        if (shown == null) {
+            prompting = false
+            answered(now, Answer.FAILED, null)
+        }
+    }
+
+    private fun answered(now: Target, answer: Answer, message: String?) {
+        if (target !== now || isFinishing) return
+        if (answer == Answer.OK) return letIn(now)
+        val dark = getSystemService(PowerManager::class.java)?.isInteractive == false
+        if (dark) {
+            prompted = false
+            return
+        }
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED)) return finish()
+        // Another window slipped in between while the app was still starting: ask once more.
+        if (answer == Answer.GONE && retries++ < 2) {
+            window.decorView.postDelayed({ if (target === now && !typing) askByItself(now) }, 300)
+            return
+        }
+        notice = message
+        if (!overHome) return
+        when {
+            // Closing the window means not wanting the app; from the code page it leads back to the code.
+            answer == Answer.CANCEL && !typing -> goHome()
+            UnlockKey.CODE in now.keys -> typing = true
+            else -> asking = false
+        }
     }
 
     private fun letIn(now: Target) {
@@ -267,6 +253,11 @@ open class BlockActivity : ComponentActivity() {
     companion object {
         private const val EXTRA_APP_ID = "app_id"
         private const val EXTRA_PKG = "pkg"
+
+        /** The app being asked for right now, if any. */
+        @Volatile
+        var onScreen: String? = null
+            private set
 
         fun intent(context: Context, appId: String, pkg: String): Intent {
             TamarkuzApp.openCredentials(context.applicationContext)

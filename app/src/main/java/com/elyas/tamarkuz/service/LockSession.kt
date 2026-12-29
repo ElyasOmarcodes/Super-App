@@ -68,6 +68,10 @@ class LockSession {
         }
     }
 
+    /** An opened app has handed over to another one and may come back without a word: keep looking. */
+    @Synchronized
+    fun awaitingReturn(now: Long) = open.values.any { it != null && !it.closed && now - it.at < HANDOVER_MS }
+
     /** Whether [pkg] may be shown without asking. */
     @Synchronized
     fun isOpen(pkg: String, now: Long, relock: Relock): Boolean {
