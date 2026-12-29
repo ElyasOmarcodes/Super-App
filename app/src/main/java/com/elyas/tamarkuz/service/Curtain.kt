@@ -38,6 +38,7 @@ class Curtain(private val service: AccessibilityService) {
     private val names = java.util.concurrent.ConcurrentHashMap<String, String>()
     private var droppedAt = 0L
     private var lifting = false
+    private var rescueSet = false
 
     /** The app it hides, or null while it is up. */
     var hiding: String? = null
@@ -108,7 +109,10 @@ class Curtain(private val service: AccessibilityService) {
         if (!attached) attach(touchable = true)
         handler.removeCallbacksAndMessages(LIFT)
         // Whatever goes wrong, the phone must stay usable: without a lock screen, home is where it lifts.
-        if (fresh) handler.postAtTime(::rescue, RESCUE, SystemClock.uptimeMillis() + LONGEST_MS)
+        if (!rescueSet) {
+            rescueSet = true
+            handler.postAtTime(::rescue, RESCUE, SystemClock.uptimeMillis() + LONGEST_MS)
+        }
         note("falls for $pkg, ready=$ready")
 
         var done = false
@@ -135,13 +139,20 @@ class Curtain(private val service: AccessibilityService) {
     /** The lock screen for [pkg] is drawn and stands ready. */
     fun ready(pkg: String) {
         if (hiding != pkg) return
+        cancelRescue()
         val wait = (droppedAt + SHORTEST_MS - SystemClock.elapsedRealtime()).coerceAtLeast(0)
         handler.removeCallbacksAndMessages(LIFT)
         handler.postAtTime(::lift, LIFT, SystemClock.uptimeMillis() + wait)
         note("gate ready, lifting in $wait ms")
     }
 
+    private fun cancelRescue() {
+        rescueSet = false
+        handler.removeCallbacksAndMessages(RESCUE)
+    }
+
     private fun rescue() {
+        rescueSet = false
         if (hiding == null) return
         note("rescue")
         service.performGlobalAction(AccessibilityService.GLOBAL_ACTION_HOME)
@@ -151,7 +162,7 @@ class Curtain(private val service: AccessibilityService) {
     private fun lift() {
         if (hiding == null) return
         hiding = null
-        handler.removeCallbacksAndMessages(RESCUE)
+        cancelRescue()
         note("lifts")
         lifting = true
         emblem.animate().alpha(0f).setDuration(FADE_MS).withEndAction { if (hiding == null) remove() }.start()
@@ -159,7 +170,7 @@ class Curtain(private val service: AccessibilityService) {
 
     fun remove() {
         handler.removeCallbacksAndMessages(LIFT)
-        handler.removeCallbacksAndMessages(RESCUE)
+        cancelRescue()
         hiding = null
         lifting = false
         if (attached) runCatching { windows.removeViewImmediate(emblem) }
