@@ -88,6 +88,7 @@ class AppBlockerService : AccessibilityService() {
             return
         }
         retries = 0
+        if (pkg != homePackage) curtain?.disarm() else if (Store.state.value.watchesApps) curtain?.arm()
         val unlocked = opened
         if (unlocked != null) {
             opened = null
@@ -155,7 +156,10 @@ class AppBlockerService : AccessibilityService() {
         val newWindow = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         if (pkg == packageName) {
             // Our lock screen lies on top of the locked app; only the app's own main screen counts as going elsewhere.
-            if (newWindow && event.className == MainActivity::class.java.name) session.moved(pkg, SystemClock.elapsedRealtime(), false, ::relockOf)
+            if (newWindow && event.className == MainActivity::class.java.name) {
+                curtain?.disarm()
+                session.moved(pkg, SystemClock.elapsedRealtime(), false, ::relockOf)
+            }
             return
         }
         val state = Store.state.value
@@ -194,6 +198,10 @@ class AppBlockerService : AccessibilityService() {
         }
 
         if (newWindow && !isOverlay(pkg)) {
+            if (pkg == homePackage && state.watchesApps) {
+                labels(state)
+                curtain?.arm()
+            }
             retries = 0
             lookAgain(400)
             enforce(pkg)
@@ -235,12 +243,16 @@ class AppBlockerService : AccessibilityService() {
     private fun cover(app: BlockedApp, pkg: String, now: Long, dark: Boolean = false) {
         lastPkg = pkg
         lastBlockAt = now
-        if (!dark) curtain?.fall(pkg, runCatching { packageManager.run { getApplicationLabel(getApplicationInfo(pkg, 0)).toString() } }.getOrDefault(app.label))
-        // Started one after the other, so home can never land on top of our screen.
-        if (app.rule != AppRule.LOCK) runCatching {
-            startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+        val start = {
+            // Started one after the other, so home can never land on top of our screen.
+            if (app.rule != AppRule.LOCK) runCatching {
+                startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+            }
+            runCatching { startActivity(BlockActivity.intent(this, app.id, pkg), ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle()) }
+            Unit
         }
-        runCatching { startActivity(BlockActivity.intent(this, app.id, pkg), ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle()) }
+        val curtain = curtain
+        if (dark || curtain == null) start() else curtain.fall(pkg, app.label, start)
     }
 
     private fun lookAgain(delayMs: Long) {

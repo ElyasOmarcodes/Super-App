@@ -30,8 +30,17 @@ class Emblem(context: Context) : View(context) {
             field = value
             invalidate()
         }
+    /** Hanging unseen, ready to be drawn. */
+    var visible = true
+        set(value) {
+            field = value
+            invalidate()
+        }
     private var icon: Bitmap? = null
     private var name = ""
+
+    /** A stand-in for a backdrop that is not painted yet. */
+    var base = Color.TRANSPARENT
 
     private val dp = resources.displayMetrics.density
     private val picture = Paint(Paint.FILTER_BITMAP_FLAG or Paint.ANTI_ALIAS_FLAG)
@@ -54,6 +63,8 @@ class Emblem(context: Context) : View(context) {
     }
 
     override fun onDraw(canvas: Canvas) {
+        if (!visible) return
+        canvas.drawColor(base)
         backdrop?.let {
             box.set(0f, 0f, width.toFloat(), height.toFloat())
             canvas.drawBitmap(it, null, box, picture)

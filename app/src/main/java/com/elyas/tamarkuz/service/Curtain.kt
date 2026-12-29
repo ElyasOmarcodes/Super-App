@@ -1,7 +1,6 @@
 package com.elyas.tamarkuz.service
 
 import android.accessibilityservice.AccessibilityService
-import android.annotation.SuppressLint
 import android.graphics.Bitmap
 import android.graphics.PixelFormat
 import android.graphics.Point
@@ -11,6 +10,7 @@ import android.os.SystemClock
 import android.util.Log
 import android.view.Gravity
 import android.view.WindowManager
+import androidx.compose.ui.graphics.toArgb
 import com.elyas.tamarkuz.BuildConfig
 import com.elyas.tamarkuz.security.Credentials
 import com.elyas.tamarkuz.ui.lock.Emblem
@@ -22,16 +22,22 @@ import kotlin.concurrent.thread
  * Falls in front of everything the moment a locked app is touched, and lifts
  * once the lock screen stands behind it. A screen of our own takes a while to
  * start, and Android shows the locked app meanwhile; a window of the
- * accessibility service needs a single frame, and nothing can open above it.
+ * accessibility service can lie above it all.
+ *
+ * On the home screen it hangs ready but unseen. Falling is then a matter of
+ * drawing one picture, with nothing to ask of an Android that is busy opening
+ * the app at that very moment.
  */
-@SuppressLint("ViewConstructor")
 class Curtain(private val service: AccessibilityService) {
     private val windows = service.getSystemService(WindowManager::class.java)
     private val handler = Handler(Looper.getMainLooper())
     private val emblem = Emblem(service)
     private val icons = java.util.concurrent.ConcurrentHashMap<String, Bitmap>()
     private var attached = false
+    private var touchable = false
+    private val names = java.util.concurrent.ConcurrentHashMap<String, String>()
     private var droppedAt = 0L
+    private var lifting = false
 
     /** The app it hides, or null while it is up. */
     var hiding: String? = null
@@ -63,26 +69,67 @@ class Curtain(private val service: AccessibilityService) {
         val wanted = packages.toSet()
         thread(name = "icons") {
             icons.keys.retainAll(wanted)
-            wanted.filterNot(icons::containsKey).forEach { pkg -> Emblem.iconOf(service, pkg)?.let { icons[pkg] = it } }
+            wanted.forEach { pkg ->
+                nameOf(pkg)?.let { names[pkg] = it }
+                if (!icons.containsKey(pkg)) Emblem.iconOf(service, pkg)?.let { icons[pkg] = it }
+            }
         }
     }
 
-    fun fall(pkg: String, label: String) {
-        val theme = Credentials.config.value.theme
+    private fun nameOf(pkg: String) =
+        runCatching { service.packageManager.run { getApplicationLabel(getApplicationInfo(pkg, 0)).toString() } }.getOrNull()
+
+    /** The home screen is in front: be ready for a tap. */
+    fun arm() {
         prepare()
-        emblem.animate().cancel()
-        emblem.alpha = 1f
-        // A stand-in until the painting is done.
-        emblem.setBackgroundColor(theme.base.value.shr(32).toInt())
+        if (attached) return
+        emblem.visible = false
+        attach(touchable = false)
+    }
+
+    /** Some other app is in front, where there is nothing to wait for. */
+    fun disarm() {
+        if (hiding == null && !lifting) remove()
+    }
+
+    /** Covers the screen for [pkg], and runs [then] once it is covered. */
+    fun fall(pkg: String, label: String, then: () -> Unit) {
         val fresh = hiding == null
-        if (hiding != pkg) emblem.show(icons[pkg] ?: Emblem.iconOf(service, pkg), label, theme)
+        val theme = Credentials.config.value.theme
+        emblem.animate().cancel()
+        lifting = false
+        emblem.alpha = 1f
+        emblem.base = theme.base.toArgb()
+        if (hiding != pkg) emblem.show(icons[pkg] ?: Emblem.iconOf(service, pkg), names[pkg] ?: nameOf(pkg) ?: label, theme)
+        emblem.visible = true
         hiding = pkg
         droppedAt = SystemClock.elapsedRealtime()
-        if (!attached) attached = runCatching { windows.addView(emblem, params()) }.isSuccess
+        val ready = attached
+        if (!attached) attach(touchable = true)
         handler.removeCallbacksAndMessages(LIFT)
         // Whatever goes wrong, the phone must stay usable: without a lock screen, home is where it lifts.
         if (fresh) handler.postAtTime(::rescue, RESCUE, SystemClock.uptimeMillis() + LONGEST_MS)
-        note("falls for $pkg, attached=$attached")
+        note("falls for $pkg, ready=$ready")
+
+        var done = false
+        val next = Runnable {
+            if (!done) {
+                done = true
+                note("covers")
+                // From now on taps must not reach what lies behind.
+                if (attached && !touchable) attach(touchable = true)
+                then()
+            }
+        }
+        if (fresh && attached) emblem.viewTreeObserver.registerFrameCommitCallback { handler.post(next) }
+        handler.postDelayed(next, if (fresh && attached) 120 else 0)
+        prepare()
+    }
+
+    private fun attach(touchable: Boolean) {
+        val params = params(touchable)
+        attached = runCatching { if (attached) windows.updateViewLayout(emblem, params) else windows.addView(emblem, params) }.isSuccess
+        this.touchable = touchable
     }
 
     /** The lock screen for [pkg] is drawn and stands ready. */
@@ -106,6 +153,7 @@ class Curtain(private val service: AccessibilityService) {
         hiding = null
         handler.removeCallbacksAndMessages(RESCUE)
         note("lifts")
+        lifting = true
         emblem.animate().alpha(0f).setDuration(FADE_MS).withEndAction { if (hiding == null) remove() }.start()
     }
 
@@ -113,15 +161,17 @@ class Curtain(private val service: AccessibilityService) {
         handler.removeCallbacksAndMessages(LIFT)
         handler.removeCallbacksAndMessages(RESCUE)
         hiding = null
+        lifting = false
         if (attached) runCatching { windows.removeViewImmediate(emblem) }
         attached = false
     }
 
-    private fun params() = WindowManager.LayoutParams(
+    private fun params(touchable: Boolean) = WindowManager.LayoutParams(
         WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN or
-            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED,
+            WindowManager.LayoutParams.FLAG_LAYOUT_NO_LIMITS or WindowManager.LayoutParams.FLAG_HARDWARE_ACCELERATED or
+            (if (touchable) 0 else WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE),
         PixelFormat.TRANSLUCENT,
     ).apply {
         gravity = Gravity.FILL
