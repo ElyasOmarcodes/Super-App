@@ -30,7 +30,7 @@ jobs:
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm4all.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
           sudo apt-get install -y -q ffmpeg >/dev/null || true
-      - run: chmod +x gradlew device/check.sh && ./gradlew --no-daemon :app:assembleDebug
+      - run: chmod +x gradlew device/check.sh && ./gradlew --no-daemon :app:assembleFilm
       - uses: reactivecircus/android-emulator-runner@v2
         with:
           api-level: 35

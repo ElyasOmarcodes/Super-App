@@ -51,6 +51,16 @@ android {
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
             signingConfig = signingConfigs.getByName("release")
         }
+        // The release as it is, plus the receiver that sets it up for device/check.sh.
+        create("film") {
+            initWith(getByName("release"))
+            matchingFallbacks += "release"
+        }
+    }
+
+    sourceSets.getByName("film") {
+        kotlin.srcDir("src/film/java")
+        manifest.srcFile("src/film/AndroidManifest.xml")
     }
 
     compileOptions {

@@ -219,15 +219,18 @@ class BlockActivity : ComponentActivity() {
         }
     }
 
-    private fun answered(now: Target, answer: Answer, message: String?) {
+    private fun answered(now: Target, reply: Answer, message: String?) {
         if (target !== now || isFinishing) return
+        // Nobody can close a window that lies behind the curtain: that was Android's doing.
+        val hidden = Curtain.current?.hiding == now.pkg
+        val answer = if (hidden && reply == Answer.CANCEL) Answer.GONE else reply
         if (answer == Answer.OK) return letIn(now)
         val dark = getSystemService(PowerManager::class.java)?.isInteractive == false
         if (dark) {
             prompted = false
             return
         }
-        val hidden = Curtain.current?.hiding == now.pkg
+        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !hidden) return finish()
         // Another window slipped in between while the app was still starting: ask once more.
         if (answer == Answer.GONE && retries++ < 3) {
             prompted = false
@@ -239,7 +242,6 @@ class BlockActivity : ComponentActivity() {
             }, 300)
             return
         }
-        if (!lifecycle.currentState.isAtLeast(Lifecycle.State.STARTED) && !hidden) return finish()
         notice = message
         val from = back
         back = null

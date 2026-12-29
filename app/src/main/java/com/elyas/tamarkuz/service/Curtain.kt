@@ -198,13 +198,13 @@ class Curtain(private val service: AccessibilityService) {
 
         /** Launchers may start the app a little after the tap; it must find the curtain still down. */
         private const val SHORTEST_MS = 350L
-        private const val LONGEST_MS = 6_000L
+        private const val LONGEST_MS = 8_000L
 
         /** The one that hangs from the running service, if it runs. */
         var current: Curtain? = null
 
         fun note(text: String) {
-            if (BuildConfig.DEBUG) Log.i("Tamarkuz", text)
+            if (BuildConfig.BUILD_TYPE != "release") Log.i("Tamarkuz", text)
         }
     }
 }

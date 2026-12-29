@@ -7,5 +7,5 @@ home; film 6-recents 9 recents
 cancel() { tap $P; sleep 5; sh_ input keyevent KEYCODE_BACK; }
 home; film 7-cancel 10 cancel
 # The way of the code: "use code" in Android's window, then 2580 on our keypad (OneUI design on a 1080x2400 screen).
-code() { tap $P; sleep 6; tap 180 2250; sleep 2.5; adb exec-out screencap -p > film/8-keypad.png; tap 540 970; tap 540 1235; tap 540 1490; tap 540 1720; }
+code() { tap $P; sleep 6; tap 180 2250; sleep 2.5; adb exec-out screencap -p > film/8-keypad.png; tap 540 1078; tap 540 1314; tap 540 1550; tap 540 1800; }
 home; film 8-code 14 code

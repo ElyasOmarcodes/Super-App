@@ -48,7 +48,7 @@ sh_ settings put global transition_animation_scale 1
 sh_ settings put global animator_duration_scale 1
 sh_ settings put system screen_off_timeout 1800000
 sh_ svc power stayon true
-adb install -r app/build/outputs/apk/debug/app-debug.apk
+adb install -r app/build/outputs/apk/film/app-film.apk
 sh_ pm grant $PKG android.permission.POST_NOTIFICATIONS
 sh_ pm grant $PKG android.permission.READ_CONTACTS
 sh_ am start -W -n $PKG/.ui.MainActivity; sleep 4
