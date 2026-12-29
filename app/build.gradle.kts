@@ -71,6 +71,7 @@ android {
     buildFeatures {
         compose = true
         buildConfig = true
+        aidl = true
     }
 
     testOptions {
@@ -106,6 +107,9 @@ dependencies {
     implementation("androidx.work:work-runtime-ktx:2.10.2")
     // Real backdrop blur for the floating glass navigation bar (Android 12+, a soft scrim below).
     implementation("dev.chrisbanes.haze:haze:1.6.10")
+    // The door that turns a locked app away before it starts needs the rights Shizuku lends.
+    implementation("dev.rikka.shizuku:api:13.1.5")
+    implementation("dev.rikka.shizuku:provider:13.1.5")
     implementation("androidx.compose.ui:ui")
     implementation("androidx.compose.ui:ui-graphics")
     implementation("androidx.compose.ui:ui-tooling-preview")

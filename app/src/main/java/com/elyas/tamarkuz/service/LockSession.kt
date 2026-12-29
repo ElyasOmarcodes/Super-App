@@ -74,10 +74,15 @@ class LockSession {
 
     /** Whether [pkg] may be shown without asking. */
     @Synchronized
-    fun isOpen(pkg: String, now: Long, relock: Relock): Boolean {
-        if (pkg !in open) return false
-        val left = open[pkg] ?: return true
-        return now - left.at < if (left.closed) relock.ms else maxOf(relock.ms, HANDOVER_MS)
+    fun isOpen(pkg: String, now: Long, relock: Relock) = now < openUntil(pkg, relock)
+
+    /** When [pkg] locks if nothing else happens: 0 when it is locked, and never while it is in use. */
+    @Synchronized
+    fun openUntil(pkg: String, relock: Relock): Long {
+        if (pkg !in open) return 0
+        val left = open[pkg] ?: return Long.MAX_VALUE
+        val ms = if (left.closed) relock.ms else maxOf(relock.ms, HANDOVER_MS)
+        return if (ms >= Long.MAX_VALUE - left.at) Long.MAX_VALUE else left.at + ms
     }
 
     companion object {

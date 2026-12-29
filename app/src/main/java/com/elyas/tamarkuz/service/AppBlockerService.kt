@@ -21,6 +21,7 @@ import com.elyas.tamarkuz.data.BlockedApp
 import com.elyas.tamarkuz.data.Relock
 import com.elyas.tamarkuz.data.Store
 import com.elyas.tamarkuz.ui.BlockActivity
+import com.elyas.tamarkuz.ui.DoorActivity
 import com.elyas.tamarkuz.ui.MainActivity
 
 /**
@@ -65,6 +66,7 @@ class AppBlockerService : AccessibilityService() {
         val pkg = session.front
         val now = SystemClock.elapsedRealtime()
         session.screenOff(now, ::relockOf)
+        Door.update()
         if (pkg == null || pkg == packageName || pkg == homePackage) return
         val state = Store.state.value
         val app = state.appFor(pkg)?.takeIf { it.rule == AppRule.LOCK } ?: return
@@ -98,6 +100,7 @@ class AppBlockerService : AccessibilityService() {
         enforce(pkg)
         val now = SystemClock.elapsedRealtime()
         val settled = session.moved(pkg, now, pkg == homePackage, ::relockOf)
+        Door.update()
         if (!settled) lookAgain(1_000)
         // Not every return is announced. Missing one would lock the app while it is in use.
         else if (session.awaitingReturn(now)) lookAgain(2_500)
@@ -123,6 +126,8 @@ class AppBlockerService : AccessibilityService() {
         CallGuardService.sync(this)
         runCatching { labels(Store.state.value) }
         curtain?.prepare()
+        Door.refresh()
+        Door.update()
     }
 
     private var curtain: Curtain? = null
@@ -141,6 +146,7 @@ class AppBlockerService : AccessibilityService() {
         if (instance === this) {
             instance = null
             Curtain.current = null
+            Door.update()
         }
         runCatching { unregisterReceiver(screenReceiver) }
         super.onDestroy()
@@ -159,6 +165,7 @@ class AppBlockerService : AccessibilityService() {
             if (newWindow && event.className == MainActivity::class.java.name) {
                 curtain?.disarm()
                 session.moved(pkg, SystemClock.elapsedRealtime(), false, ::relockOf)
+                Door.update()
             }
             return
         }
@@ -177,7 +184,8 @@ class AppBlockerService : AccessibilityService() {
                             }
                     }
                 Curtain.note("tap on ${event.text} / ${event.contentDescription} -> $hit")
-                hit?.let(::enforce)
+                // The door turns it away by itself, with nothing to hide.
+                hit?.takeUnless(Door::guards)?.let(::enforce)
             }
             return
         }
@@ -255,6 +263,15 @@ class AppBlockerService : AccessibilityService() {
         if (dark || curtain == null) start() else curtain.fall(pkg, app.label, start)
     }
 
+    /** [pkg] was turned away at the door and has not started; asks its owner in its place. */
+    private fun answerDoor(pkg: String, component: String?) {
+        val app = Store.state.value.appFor(pkg) ?: return Door.update()
+        if (BlockActivity.onScreen == pkg) return
+        if (app.rule != AppRule.LOCK) Store.countBlockedOpen()
+        Curtain.note("knock for $pkg")
+        runCatching { startActivity(DoorActivity.intent(this, app.id, pkg, component), ActivityOptions.makeCustomAnimation(this, 0, 0).toBundle()) }
+    }
+
     private fun lookAgain(delayMs: Long) {
         handler.removeCallbacks(recheck)
         handler.postDelayed(recheck, delayMs)
@@ -308,6 +325,12 @@ class AppBlockerService : AccessibilityService() {
         private const val STARTING_MS = 1_200L
 
         private var instance: AppBlockerService? = null
+
+        val running get() = instance != null
+
+        fun knocked(pkg: String, component: String?) {
+            instance?.answerDoor(pkg, component)
+        }
 
         /** The owner has just been let into [pkg]; makes sure that it really appears. */
         fun opened(pkg: String) {

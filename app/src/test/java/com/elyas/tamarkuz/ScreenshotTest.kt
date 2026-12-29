@@ -26,6 +26,7 @@ import com.elyas.tamarkuz.data.CallMode
 import com.elyas.tamarkuz.data.CallRules
 import com.elyas.tamarkuz.data.PhoneEntry
 import com.elyas.tamarkuz.data.PhoneList
+import com.elyas.tamarkuz.service.DoorState
 import com.elyas.tamarkuz.service.SetupItem
 import com.elyas.tamarkuz.service.SetupStatus
 import com.elyas.tamarkuz.security.DeviceLocks
@@ -142,6 +143,8 @@ class ScreenshotTest {
         override fun loadInstalled(): List<InstalledApp> = emptyList()
         override fun addApps(apps: List<InstalledApp>, rule: AppRule) = Unit
         override fun setUnlockMinutes(min: Int) = Unit
+        override fun door() = Unit
+        override fun openDeveloper() = Unit
         override fun setup(item: SetupItem) = Unit
         override fun setStrictMode(on: Boolean) = Unit
         override fun setBlockFactoryReset(on: Boolean) = Unit
@@ -282,6 +285,8 @@ class ScreenshotTest {
     @Test @Config(qualifiers = "w411dp-h1100dp") fun codePage() = page("05_page_code", Route.Code)
     @Test @Config(qualifiers = "w411dp-h1100dp") fun designPage() = page("05_page_design", Route.Design)
     @Test @Config(qualifiers = "w411dp-h1100dp") fun defaultsPage() = page("05_page_app_defaults", Route.AppDefaults)
+    @Test @Config(qualifiers = "w411dp-h1250dp") fun doorPage() = page("05_page_door", Route.Door, strict.copy(door = DoorState.ASLEEP))
+    @Test fun doorPageReady() = page("05_page_door_ready", Route.Door, strict.copy(door = DoorState.READY))
     @Test fun permissionsPage() = page("05_page_permissions", Route.Permissions, partial)
     @Test fun awakePage() = page("05_page_awake", Route.Awake)
     @Test fun guardPage() = page("05_page_guard", Route.Guard, partial)

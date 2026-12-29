@@ -1,5 +1,10 @@
 package com.elyas.tamarkuz
 
+import com.elyas.tamarkuz.service.DoorRules
+import com.elyas.tamarkuz.service.Door
+import com.elyas.tamarkuz.data.BlockedApp
+import com.elyas.tamarkuz.data.AppState
+import android.content.Intent
 import android.content.Context
 import android.os.SystemClock
 import com.elyas.tamarkuz.data.AppRule
@@ -151,6 +156,33 @@ class LockTest {
         assertFalse(see("home", 10_021_000))
         assertTrue("never came back to it: that was a real leave", see("home", 10_026_000))
         assertFalse(opens("bank", 10_026_500))
+    }
+
+    @Test fun theDoorKnowsWhoMayPass() {
+        fun app(id: String, rule: AppRule) = BlockedApp(id, id, listOf("pkg.$id"), rule, 0)
+        val state = AppState(
+            apps = listOf(app("bank", AppRule.LOCK), app("tube", AppRule.TIMED), app("chat", AppRule.TIMED), app("game", AppRule.BLOCK), app("mail", AppRule.OPEN)),
+            lockRelock = Relock.MIN1, unlockedUntil = mapOf("tube" to 5_000L, "chat" to 900L),
+        )
+        val s = LockSession()
+        fun doors(of: AppState = state) = Door.doors(of, s, wall = 1_000, now = 50_000)
+        assertEquals(mapOf("pkg.bank" to 0L, "pkg.tube" to 54_000L, "pkg.chat" to 0L, "pkg.game" to 0L), doors())
+
+        s.unlock("pkg.bank", 50_000)
+        assertEquals("in use: open for good", Long.MAX_VALUE, doors()["pkg.bank"])
+        s.moved("pkg.bank", 50_500, false) { Relock.MIN1 }
+        s.moved("home", 60_000, true) { Relock.MIN1 }
+        assertEquals("closed: its minute runs", 120_000L, doors()["pkg.bank"])
+        assertEquals("until the screen goes dark", Long.MAX_VALUE, doors(state.copy(lockRelock = Relock.SCREEN_OFF))["pkg.bank"])
+        assertEquals(setOf("pkg.bank"), doors(state.copy(appShield = false)).keys)
+        assertEquals(emptyMap<String, Long>(), doors(state.copy(appShield = false, lockShield = false)))
+    }
+
+    @Test fun theDoorStopsOnlyIcons() {
+        assertTrue(DoorRules.isIconLaunch(Intent.ACTION_MAIN, setOf(Intent.CATEGORY_LAUNCHER)))
+        assertFalse("a notification or link cannot be repeated", DoorRules.isIconLaunch(Intent.ACTION_VIEW, setOf(Intent.CATEGORY_BROWSABLE)))
+        assertFalse(DoorRules.isIconLaunch(Intent.ACTION_MAIN, null))
+        assertFalse(DoorRules.isIconLaunch(null, null))
     }
 
     @Test fun aReturnIsWaitedFor() {

@@ -69,6 +69,7 @@ sh_ settings put secure accessibility_enabled 1
 sleep 4
 sh_ dumpsys accessibility | grep -i "tamarkuz" | head -3
 
+if [ "${MODE:-curtain}" = door ]; then . device/door.sh; ls -la film; exit 0; fi
 sh_ am force-stop $TARGET
 home; film 1-cold 8 tap $P
 home; film 2-warm 8 tap $P

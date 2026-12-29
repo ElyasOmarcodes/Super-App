@@ -5,6 +5,7 @@ import android.content.Context
 import android.os.UserManager
 import com.elyas.tamarkuz.data.Store
 import com.elyas.tamarkuz.security.Credentials
+import com.elyas.tamarkuz.service.Door
 import com.elyas.tamarkuz.service.Notifications
 import com.elyas.tamarkuz.service.Watchdog
 
@@ -14,6 +15,7 @@ class TamarkuzApp : Application() {
         Store.init(this)
         Notifications.createChannels(this)
         openCredentials(this)
+        Door.init(this)
         runCatching { Watchdog.schedule(this) }
     }
 

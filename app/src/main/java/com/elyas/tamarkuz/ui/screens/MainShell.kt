@@ -66,6 +66,7 @@ sealed interface Route {
     data object Code : Route
     data object Design : Route
     data object AppDefaults : Route
+    data object Door : Route
     data object Permissions : Route
     data object Awake : Route
     data object Guard : Route
@@ -106,6 +107,9 @@ interface ShellActions {
     fun addApps(apps: List<InstalledApp>, rule: AppRule)
     fun setUnlockMinutes(min: Int)
 
+    /** The next step towards the lock without a curtain. */
+    fun door()
+    fun openDeveloper()
     fun setup(item: SetupItem)
     fun setStrictMode(on: Boolean)
     fun setBlockFactoryReset(on: Boolean)
@@ -166,6 +170,7 @@ fun MainShell(
                 Route.Code -> CodePage(lock, locks, actions, insets)
                 Route.Design -> DesignPage(lock, actions, insets)
                 Route.AppDefaults -> AppDefaultsPage(state, locks, actions, insets)
+                Route.Door -> DoorPage(setup, actions, insets)
                 Route.Permissions -> PermissionsPage(setup, actions, insets)
                 Route.Awake -> AwakePage(setup, actions, insets)
                 Route.Guard -> GuardPage(state, setup, actions, insets)

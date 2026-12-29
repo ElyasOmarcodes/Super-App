@@ -31,7 +31,10 @@ import androidx.compose.material.icons.rounded.Dialpad
 import androidx.compose.material.icons.rounded.Gavel
 import androidx.compose.material.icons.rounded.Healing
 import androidx.compose.material.icons.rounded.HourglassEmpty
+import androidx.compose.material.icons.rounded.DoorFront
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Key
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.MonitorHeart
 import androidx.compose.material.icons.rounded.NotificationsActive
@@ -70,6 +73,7 @@ import com.elyas.tamarkuz.security.DeviceLocks
 import com.elyas.tamarkuz.security.LockConfig
 import com.elyas.tamarkuz.security.LockType
 import com.elyas.tamarkuz.service.Protection
+import com.elyas.tamarkuz.service.DoorState
 import com.elyas.tamarkuz.service.SetupItem
 import com.elyas.tamarkuz.service.SetupStatus
 import com.elyas.tamarkuz.ui.components.Chevron
@@ -109,6 +113,9 @@ fun SettingsScreen(state: AppState, setup: SetupStatus, lock: LockConfig, action
                 Link(Icons.Rounded.Palette, Brand.Magenta, "د قفل بڼه", "اوس: ${lock.theme.title}") { actions.open(Route.Design) }
                 GroupDivider()
                 Link(Icons.Rounded.AppRegistration, Brand.Sky, "د اپونو د قفل تنظیمات", "اپونه خلاصېږي په: ${keysText(state.lockKeys)}") { actions.open(Route.AppDefaults) }
+                GroupDivider()
+                val ready = setup.door == DoorState.READY
+                Link(Icons.Rounded.DoorFront, Brand.Mint, "بې پردې قفل", if (ready) "اپ له ګوتې مخکې هیڅ نه پیلېږي" else "یوازې د ګوتې کړکۍ، پرته له پردې", done = ready) { actions.open(Route.Door) }
             }
         }
         item {
@@ -327,6 +334,54 @@ fun GuardPage(state: AppState, setup: SetupStatus, actions: ShellActions, insets
         }
         if (!setup.deviceOwner) item {
             Section(null) { Link(Icons.Rounded.Castle, Brand.Slate, "تر دې هم پیاوړې: کلا", "د کمپیوټر سره یو ځل جوړېږي") { actions.open(Route.Fortress) } }
+        }
+    }
+}
+
+/** Setting up the lock that needs no curtain, one step after another. */
+@Composable
+fun DoorPage(setup: SetupStatus, actions: ShellActions, insets: PaddingValues) {
+    val door = setup.door
+    SubPage("بې پردې قفل", "پر قفل اپ چې ټک وکړئ، اپ هیڅ نه پیلېږي. یوازې د ګوتې کړکۍ راځي، او اپ له سم ځواب وروسته خلاصېږي.", insets, actions::back) {
+        if (door == DoorState.READY) {
+            item {
+                Section(null) {
+                    GroupRow(Icons.Rounded.DoorFront, Brand.Mint, "فعال دی", if (setup.accessibility) "قفل اپونه اوس له پیل مخکې درول کېږي" else "د لاسرسي خدمت هم فعال کړئ، له هغه پرته کار نه کوي") { DoneMark(setup.accessibility) }
+                }
+            }
+        } else {
+            item {
+                Section("درې ګامونه") {
+                    Step(Icons.Rounded.Download, Brand.Sky, "۱. شیزوکو ونصبوئ", "وړیا اپ، په انګلیسي نوم یې Shizuku دی", done = door != DoorState.MISSING, onClick = actions::door)
+                    GroupDivider()
+                    Step(Icons.Rounded.PlayArrow, Brand.Violet, "۲. شیزوکو چالان کړئ", if (door == DoorState.MISSING) "لومړی یې ونصبوئ" else "لارښود یې لاندې دی", done = door == DoorState.UNASKED || door == DoorState.STARTING, onClick = actions::door)
+                    GroupDivider()
+                    Step(Icons.Rounded.Key, Brand.Amber, "۳. تمرکز ته اجازه ورکړئ", if (door == DoorState.STARTING) "پیلېږي…" else "په کړکۍ کې «Allow all the time» ووهئ", done = door == DoorState.STARTING, onClick = actions::door)
+                }
+            }
+            item {
+                Section("شیزوکو څنګه چالانېږي؟") {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                        GuideStep(1, "تلیفون له Wi‑Fi سره وصل کړئ.")
+                        GuideStep(2, "د تلیفون تنظیمات ← About phone ← Software information ← پر «Build number» اووه ځله ټک وکړئ.")
+                        GuideStep(3, "د پراختیا په تنظیماتو کې «USB debugging» او «Wireless debugging» دواړه روښانه کړئ.")
+                        FilledTonalButton(onClick = actions::openDeveloper) { Text("د پراختیا تنظیمات خلاص کړه") }
+                        GuideStep(4, "په شیزوکو کې «Pairing» ووهئ. بیا په «Wireless debugging» کې «Pair device with pairing code» ووهئ.")
+                        GuideStep(5, "شپږ رقمي شمېره د شیزوکو په خبرتیا کې ولیکئ.")
+                        GuideStep(6, "بېرته شیزوکو ته راشئ، «Start» ووهئ، او بیا دلته ګام ۳ وکړئ.")
+                    }
+                }
+            }
+        }
+        item {
+            Section("پوه شئ") {
+                Column(Modifier.padding(16.dp)) {
+                    Text(
+                        "• چې تلیفون بیا چالان شي، شیزوکو هم باید بیا چالان شي. په Android 13 او پورته کې یې په خپلو تنظیماتو کې «Start on boot» روښانه کړئ، نو پر خپل Wi‑Fi پخپله چالانېږي.\n\n• تر هغه چې شیزوکو ویده وي، تمرکز پخپله پخوانۍ پرده کاروي. اپونه هیڅکله بې‌قفله نه پاتې کېږي.\n\n• که اپ د وروستیو اپونو له لیست یا له خبرتیا څخه خلاص کړئ، هلته لا هم پرده راځي.",
+                        style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    )
+                }
+            }
         }
     }
 }

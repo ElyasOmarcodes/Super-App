@@ -1,5 +1,6 @@
 package com.elyas.tamarkuz.ui
 
+import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
 import android.os.Bundle
@@ -13,6 +14,10 @@ import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.ExitTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
@@ -31,6 +36,7 @@ import com.elyas.tamarkuz.security.DeviceAuth
 import com.elyas.tamarkuz.security.Verdict
 import com.elyas.tamarkuz.service.AppBlockerService
 import com.elyas.tamarkuz.service.Curtain
+import com.elyas.tamarkuz.service.Door
 import com.elyas.tamarkuz.service.LockSession
 import com.elyas.tamarkuz.service.Protection
 import com.elyas.tamarkuz.ui.lock.BlockScreen
@@ -42,7 +48,10 @@ import com.elyas.tamarkuz.ui.theme.TamarkuzTheme
  * Covers a locked, timed or blocked app. Back and "home" both go to the
  * launcher; only the right key leads into the app.
  */
-class BlockActivity : ComponentActivity() {
+open class BlockActivity : ComponentActivity() {
+
+    /** The app was turned away before it started, so home is what lies behind us, and the app is still to be opened. */
+    protected open val atDoor = false
 
     /** What the screen shows: the card of a blocked app, only the emblem while Android's own window asks, or our keypad. */
     private enum class Stage { CARD, ASKING, TYPING }
@@ -78,7 +87,8 @@ class BlockActivity : ComponentActivity() {
                 key(now.pkg) {
                     val submit: suspend (String) -> EntryReply = { code -> Credentials.verify(code).also { if (it == Verdict.Ok) letIn(now) }.reply() }
                     val lockMs = remember { Credentials.lockedFor() }
-                    when {
+                    // At the door Android's window stands alone on the home screen.
+                    AnimatedVisibility(!atDoor || stage != Stage.ASKING, enter = fadeIn(tween(160)), exit = ExitTransition.None) { when {
                         stage == Stage.ASKING -> GateEmblem(now.pkg, labelOf(now), config)
                         config.theme == LockTheme.ONEUI -> OneUiGate(
                             appLabel = labelOf(now), pkg = now.pkg, rule = now.app.rule, unlockMinutes = state.unlockMinutes,
@@ -92,7 +102,7 @@ class BlockActivity : ComponentActivity() {
                             config = config, keys = now.keys, typing = stage == Stage.TYPING, notice = notice,
                             onHome = ::goHome, onSubmit = submit, onAsk = { ask(now) }, onPhone = { askPhone(now) }, initialLockMs = lockMs,
                         )
-                    }
+                    } }
                 }
             }
         }
@@ -255,9 +265,10 @@ class BlockActivity : ComponentActivity() {
 
     private fun letIn(now: Target) {
         when (now.app.rule) {
-            // The app is waiting right underneath, just as it was opened.
+            // Unless it was stopped at the door, the app is waiting right underneath, just as it was opened.
             AppRule.LOCK -> {
                 LockSession.current.unlock(now.pkg, SystemClock.elapsedRealtime())
+                if (atDoor) launch(now.pkg)
                 AppBlockerService.opened(now.pkg)
             }
             AppRule.TIMED -> {
@@ -268,13 +279,17 @@ class BlockActivity : ComponentActivity() {
             AppRule.BLOCK, AppRule.OPEN -> return
         }
         finish()
+        // The app opening from the home screen has Android's own way of appearing.
         @Suppress("DEPRECATION")
-        overridePendingTransition(0, android.R.anim.fade_out)
+        if (!atDoor) overridePendingTransition(0, android.R.anim.fade_out)
     }
 
     /** As a launcher does it: an app already running comes back exactly where it was. */
     private fun launch(pkg: String) {
-        val intent = packageManager.getLaunchIntentForPackage(pkg) ?: return
+        Door.update()
+        val icon = getIntent().getStringExtra(EXTRA_ICON)?.let(ComponentName::unflattenFromString)?.takeIf { it.packageName == pkg }
+        val intent = icon?.let { Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER).setComponent(it) }
+            ?: packageManager.getLaunchIntentForPackage(pkg) ?: return
         intent.setPackage(null).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_RESET_TASK_IF_NEEDED)
         runCatching { startActivity(intent) }
     }
@@ -284,6 +299,8 @@ class BlockActivity : ComponentActivity() {
     }.getOrDefault(now.app.label)
 
     private fun goHome() {
+        // Whatever the icon was tapped on is still there.
+        if (atDoor) return finish()
         startActivity(
             Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         )
@@ -294,14 +311,17 @@ class BlockActivity : ComponentActivity() {
         private const val EXTRA_APP_ID = "app_id"
         private const val EXTRA_PKG = "pkg"
 
+        /** The very icon that was tapped: an app may have several. */
+        const val EXTRA_ICON = "icon"
+
         /** The app being asked for right now, if any. */
         @Volatile
         var onScreen: String? = null
             private set
 
-        fun intent(context: Context, appId: String, pkg: String): Intent {
+        fun intent(context: Context, appId: String, pkg: String, screen: Class<out BlockActivity> = BlockActivity::class.java): Intent {
             TamarkuzApp.openCredentials(context.applicationContext)
-            return Intent(context, BlockActivity::class.java)
+            return Intent(context, screen)
                 .putExtra(EXTRA_APP_ID, appId)
                 .putExtra(EXTRA_PKG, pkg)
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_NO_ANIMATION)

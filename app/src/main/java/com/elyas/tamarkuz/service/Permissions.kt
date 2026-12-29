@@ -33,6 +33,8 @@ data class SetupStatus(
     val selfRepair: Boolean = false,
     /** Proof that the app is awake: when it last checked itself, and whether it came back after the last reboot. */
     val pulse: Pulse = Pulse(),
+    /** The lock that keeps an app from starting at all. */
+    val door: DoorState = DoorState.MISSING,
 ) {
     val basicDone: Boolean get() = screeningRole && phone && accessibility && notifications && battery && hibernationExempt
     /** Contacts are optional and not counted. */

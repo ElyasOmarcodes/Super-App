@@ -54,6 +54,8 @@ import com.elyas.tamarkuz.ui.lock.reply
 import com.elyas.tamarkuz.ui.screens.Route
 import com.elyas.tamarkuz.service.Autostart
 import com.elyas.tamarkuz.service.CallGuardService
+import com.elyas.tamarkuz.service.Door
+import com.elyas.tamarkuz.service.DoorState
 import com.elyas.tamarkuz.service.Permissions
 import com.elyas.tamarkuz.service.Protection
 import com.elyas.tamarkuz.service.SetupItem
@@ -122,6 +124,7 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
         setContent {
             val state by Store.state.collectAsStateWithLifecycle()
             val config by Credentials.config.collectAsStateWithLifecycle()
+            val door by Door.state.collectAsStateWithLifecycle()
             val page = when {
                 guide != null -> Page.SETUP
                 forgot -> Page.FORGOT
@@ -166,7 +169,7 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
                             onCancel = { changingCode = false },
                         )
                         Page.SHELL -> MainShell(
-                            tab = tab, route = routes.lastOrNull(), lockedApps = lockedApps, state = state, setup = status,
+                            tab = tab, route = routes.lastOrNull(), lockedApps = lockedApps, state = state, setup = status.copy(door = door),
                             installed = installed, lock = config, locks = locks, actions = this,
                         )
                     }
@@ -299,9 +302,11 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
         locks = DeviceAuth.available(this)
         refreshKeys()
         applyPolicies()
+        Door.refresh()
     }
 
     private fun applyPolicies() {
+        Door.update()
         runCatching { Protection.sync(this) }
         CallGuardService.sync(this)
     }
@@ -477,6 +482,23 @@ class MainActivity : ComponentActivity(), ShellActions, SetupActions {
         getSystemService(TelecomManager::class.java)?.defaultDialerPackage,
         Settings.Secure.getString(contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)?.substringBefore('/'),
     )
+
+    override fun door() {
+        trip()
+        when (Door.state.value) {
+            DoorState.MISSING -> {
+                val store = Intent(Intent.ACTION_VIEW, Uri.parse("market://details?id=${Door.SHIZUKU}"))
+                runCatching { startActivity(store) }.onFailure { safeStart(Intent(Intent.ACTION_VIEW, Uri.parse("https://github.com/RikkaApps/Shizuku/releases"))) }
+            }
+            DoorState.UNASKED -> Door.ask()
+            else -> packageManager.getLaunchIntentForPackage(Door.SHIZUKU)?.let { safeStart(it) }
+        }
+    }
+
+    override fun openDeveloper() {
+        trip()
+        safeStart(Intent(Settings.ACTION_APPLICATION_DEVELOPMENT_SETTINGS))
+    }
 
     override fun setup(item: SetupItem) {
         trip()
