@@ -68,6 +68,7 @@ fun LockBackdrop(theme: LockTheme, photoVersion: Long, modifier: Modifier = Modi
         Canvas(Modifier.matchParentSize()) {
             when (theme) {
                 LockTheme.TAMARKUZ -> tamarkuz(phase.value)
+                LockTheme.ONEUI -> oneUi()
                 LockTheme.GALAXY -> galaxy(phase.value)
                 LockTheme.GLASS -> glass(phase.value)
                 LockTheme.PIXEL -> pixel()
@@ -112,6 +113,20 @@ private fun DrawScope.galaxy(p: Float) {
     val r = size.height * 0.62f
     drawCircle(Color(0xFF0A0D30).copy(alpha = 0.55f), r, c)
     drawCircle(Brush.verticalGradient(listOf(Color.White.copy(alpha = 0.55f), Color.Transparent), c.y - r, c.y - r + size.height * 0.12f), r, c, style = Stroke(size.width * 0.006f))
+}
+
+/** Soft violet with broad, quiet ribbons. */
+private fun DrawScope.oneUi() {
+    val w = size.width
+    val h = size.height
+    drawRect(Brush.verticalGradient(listOf(Color(0xFFB3A0DC), Color(0xFF8D7BC8), Color(0xFF6B5BB4), Color(0xFF574A9E))))
+    fun ribbon(a: Color, b: Color, x: Float, y: Float, r: Float, width: Float) = drawCircle(
+        Brush.linearGradient(listOf(a, b), Offset(w * (x - r), h * y - w * r), Offset(w * (x + r), h * y + w * r)),
+        w * r, Offset(w * x, h * y), style = Stroke(w * width),
+    )
+    ribbon(Color(0x00FFFFFF), Color(0x663A2C86), 0.92f, 0.30f, 0.62f, 0.26f)
+    ribbon(Color(0x55D9CCFF), Color(0x334A3BA6), 0.10f, 0.72f, 0.66f, 0.22f)
+    ribbon(Color(0x22FFFFFF), Color(0x554536A0), 0.86f, 0.86f, 0.44f, 0.16f)
 }
 
 private fun DrawScope.glass(p: Float) {

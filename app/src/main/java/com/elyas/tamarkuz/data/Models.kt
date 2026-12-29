@@ -9,7 +9,7 @@ enum class AppRule(val label: String) {
     /** App lock: opens every time, once its owner has proved who they are. */
     LOCK("قفل"),
     /** Opens for a few minutes, then closes again. */
-    TIMED("د وخت سره"),
+    TIMED("محدود وخت"),
     BLOCK("مطلق بند"),
 }
 
@@ -24,11 +24,11 @@ enum class UnlockKey(val label: String) {
     val isBiometric: Boolean get() = this == FINGER || this == FACE
 }
 
-/** When a locked app asks again after it has been left. */
+/** When a locked app asks again once it has been closed. While it is in use it never does. */
 enum class Relock(val label: String, val ms: Long) {
     NOW("سمدستي", 0),
-    MIN1("1 دقیقه", 60_000),
-    MIN5("5 دقیقې", 300_000),
+    MIN1("1 دقیقه وروسته", 60_000),
+    MIN5("5 دقیقې وروسته", 300_000),
     SCREEN_OFF("د سکرین بندېدو سره", Long.MAX_VALUE),
 }
 

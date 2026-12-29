@@ -3,60 +3,83 @@ package com.elyas.tamarkuz.service
 import com.elyas.tamarkuz.data.Relock
 
 /**
- * Remembers which locked apps have been opened, and for how long that counts.
- * Lives in memory only: when the process dies, everything is locked again.
+ * Remembers which locked apps have been opened. An opened app stays open for
+ * as long as it is in use; only once it has been closed does its relock time
+ * begin to run. Lives in memory only: when the process dies, everything is
+ * locked again.
+ *
+ * "Closed" means the home screen came up or the screen went dark. An app that
+ * hands over to another one, to pick a photo or take a picture, is still being
+ * worked with, so it gets [HANDOVER_MS] to be returned to.
  */
 class LockSession {
+    private class Left(val at: Long, val closed: Boolean)
+
     /** The app on screen, as far as is known. */
     var front: String? = null
         private set
 
-    /** Opened apps, with the time each was left, or null while it is in use. */
-    private val open = HashMap<String, Long?>()
+    /** Until then the app just unlocked may still be on its way to the screen. */
+    private var arrivingUntil = 0L
+
+    /** Opened apps: null while in use, else when and how each was left. */
+    private val open = HashMap<String, Left?>()
 
     /** The owner has just proved themselves for [pkg]. */
     @Synchronized
-    fun unlock(pkg: String) {
+    fun unlock(pkg: String, now: Long) {
         open[pkg] = null
         front = pkg
+        arrivingUntil = now + ARRIVE_MS
     }
 
-    /** [pkg] is now on screen; whatever was there before has been left. */
+    /**
+     * [pkg] has been seen to be on screen. Returns false when it is too early to tell, because an
+     * app that was just unlocked is still starting: look again in a moment.
+     */
     @Synchronized
-    fun moved(pkg: String, now: Long, relock: (String) -> Relock) {
-        val before = front
-        if (before == pkg) return
+    fun moved(pkg: String, now: Long, home: Boolean, relock: (String) -> Relock): Boolean {
+        if (pkg == front) {
+            arrivingUntil = 0
+            return true
+        }
+        if (now < arrivingUntil) return false
+        front?.let { if (it in open && open[it] == null) open[it] = Left(now, closed = false) }
         front = pkg
-        if (before != null) leave(before, now, relock)
+        if (home) closeAll(now, relock)
+        if (pkg in open) if (isOpen(pkg, now, relock(pkg))) open[pkg] = null else open.remove(pkg)
+        return true
     }
 
-    /** The screen went dark: that counts as leaving, and ends every "until the screen goes off". */
+    /** The screen went dark: that closes whatever was open. */
     @Synchronized
     fun screenOff(now: Long, relock: (String) -> Relock) {
-        front?.let { leave(it, now, relock) }
+        front?.let { if (it in open && open[it] == null) open[it] = Left(now, closed = false) }
         front = null
+        arrivingUntil = 0
+        closeAll(now, relock)
         open.keys.removeAll { relock(it) == Relock.SCREEN_OFF }
     }
 
-    private fun leave(pkg: String, now: Long, relock: (String) -> Relock) {
-        if (pkg !in open || open[pkg] != null) return
-        if (relock(pkg) == Relock.NOW) open.remove(pkg) else open[pkg] = now
+    private fun closeAll(now: Long, relock: (String) -> Relock) {
+        for (pkg in open.keys.toList()) {
+            val left = open[pkg] ?: continue
+            if (relock(pkg) == Relock.NOW) open.remove(pkg) else if (!left.closed) open[pkg] = Left(now, closed = true)
+        }
     }
 
-    /** Call after [moved]. Coming back in time makes the app count as in use again. */
+    /** Whether [pkg] may be shown without asking. */
     @Synchronized
     fun isOpen(pkg: String, now: Long, relock: Relock): Boolean {
         if (pkg !in open) return false
         val left = open[pkg] ?: return true
-        val still = relock == Relock.SCREEN_OFF || now - left < relock.ms
-        if (still) open[pkg] = null else open.remove(pkg)
-        return still
+        return now - left.at < if (left.closed) relock.ms else maxOf(relock.ms, HANDOVER_MS)
     }
 
-    @Synchronized
-    fun lockAll() = open.clear()
-
     companion object {
+        const val HANDOVER_MS = 180_000L
+        const val ARRIVE_MS = 5_000L
+
         /** The one the accessibility service and the lock screen share. */
         val current = LockSession()
     }

@@ -46,6 +46,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.Dp
@@ -206,6 +207,12 @@ fun LockScreen(
     onForgot: (() -> Unit)? = null,
     notice: String? = null,
 ) {
+    var typing by remember(theme) { mutableStateOf(initial.isNotEmpty()) }
+    val phone = keys - UnlockKey.CODE
+    if (theme == LockTheme.ONEUI && phone.isNotEmpty() && !typing) {
+        OneUiEntry(LocalContext.current.packageName, theme, config.photoVersion, keys, onPhone) { typing = true }
+        return
+    }
     LockFrame(theme, config.photoVersion) { keySize, roomy ->
         LockHeader(theme, roomy)
         VSpace(if (roomy) 26.dp else 14.dp)

@@ -252,8 +252,8 @@ fun AppPage(id: String, state: AppState, installed: Set<String>, locks: DeviceLo
             Section("کله چې دا اپ خلاصېږي") {
                 listOf(
                     AppRule.OPEN to "هیڅ محدودیت نشته",
-                    AppRule.LOCK to "هر ځل لومړی پوښتي چې تاسو یاست",
-                    AppRule.TIMED to "یوازې د ${state.unlockMinutes} دقیقو لپاره خلاصېږي، بیا بندېږي",
+                    AppRule.LOCK to "په کیلي خلاصېږي، او تر هغه خلاص وي چې کار پکې کوئ",
+                    AppRule.TIMED to "له ${state.unlockMinutes} دقیقو وروسته بندېږي، که څه هم کار پکې کوئ",
                     AppRule.BLOCK to "هیڅ نه خلاصېږي، حتی په کوډ",
                 ).forEachIndexed { i, (rule, text) ->
                     if (i > 0) GroupDivider()
@@ -275,7 +275,7 @@ fun AppPage(id: String, state: AppState, installed: Set<String>, locks: DeviceLo
             }
         }
         if (app.rule == AppRule.LOCK) item {
-            Section("له وتلو وروسته کله بیا قفل شي؟") {
+            Section("چې اپ بند کړئ، کله بیا قفل شي؟") {
                 RelockRows(app.relock, state.lockRelock) { actions.setAppRelock(app, it) }
             }
         }
@@ -356,7 +356,7 @@ fun AppDefaultsPage(state: AppState, locks: DeviceLocks, actions: ShellActions, 
             Section("اپونه په څه خلاصېږي؟") { KeyRows(state.lockKeys, locks, actions::enrol, actions::setDefaultKeys) }
         }
         item {
-            Section("قفل اپ له وتلو وروسته کله بیا قفل شي؟") {
+            Section("چې قفل اپ بند کړئ، کله بیا قفل شي؟") {
                 Relock.entries.forEachIndexed { i, r ->
                     if (i > 0) GroupDivider()
                     ChoiceRow(Icons.Rounded.Schedule, Brand.Sky, r.label, null, state.lockRelock == r) { actions.setDefaultRelock(r) }
@@ -364,7 +364,7 @@ fun AppDefaultsPage(state: AppState, locks: DeviceLocks, actions: ShellActions, 
             }
         }
         item {
-            Section("«د وخت سره» اپونه څو دقیقې خلاص وي؟") {
+            Section("«محدود وخت» اپونه څو دقیقې خلاص وي؟") {
                 Box(Modifier.padding(14.dp)) {
                     SegmentedPill(
                         minuteOptions.map { "$it" }, minuteOptions.indexOf(state.unlockMinutes).coerceAtLeast(0),

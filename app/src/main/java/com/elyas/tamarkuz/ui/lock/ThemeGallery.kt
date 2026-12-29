@@ -69,7 +69,8 @@ private fun Tile(theme: LockTheme, selected: Boolean, photoVersion: Long, textCo
                 .border(if (selected) 3.dp else 1.dp, if (selected) MaterialTheme.colorScheme.primary else textColor.copy(alpha = 0.18f), shape)
         ) {
             LockBackdrop(theme, photoVersion, Modifier.fillMaxSize()) {
-                Column(Modifier.fillMaxSize().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
+                if (theme == LockTheme.ONEUI) MiniWindow()
+                else Column(Modifier.fillMaxSize().padding(8.dp), horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.SpaceEvenly) {
                     when {
                         theme == LockTheme.PHOTO && photoVersion == 0L ->
                             Icon(Icons.Rounded.AddPhotoAlternate, contentDescription = null, tint = Color.White, modifier = Modifier.size(34.dp))
@@ -92,6 +93,26 @@ private fun Tile(theme: LockTheme, selected: Boolean, photoVersion: Long, textCo
             }
         }
         Text(theme.title, style = MaterialTheme.typography.labelLarge, color = textColor, modifier = Modifier.padding(top = 5.dp), maxLines = 1)
+    }
+}
+
+/** The One UI window, small. */
+@Composable
+private fun MiniWindow() {
+    Column(Modifier.fillMaxSize().padding(horizontal = 5.dp), verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally) {
+        Box(Modifier.weight(0.62f))
+        Column(
+            Modifier.fillMaxWidth().clip(RoundedCornerShape(10.dp)).background(Color(0xF5EDE4E4)).padding(vertical = 9.dp),
+            horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(5.dp),
+        ) {
+            Box(Modifier.size(11.dp).clip(RoundedCornerShape(3.dp)).background(Color(0xFF7F52FF)))
+            Box(Modifier.size(46.dp, 4.dp).clip(CircleShape).background(Color(0xFF26262B)))
+            Box(Modifier.size(34.dp, 3.dp).clip(CircleShape).background(Color(0x8826262B)))
+        }
+        Box(Modifier.padding(top = 9.dp).size(24.dp).clip(CircleShape).background(Color(0xF2E4E2E6)), contentAlignment = Alignment.Center) {
+            RidgeIcon(14.dp, Color.Black)
+        }
+        Box(Modifier.weight(0.38f))
     }
 }
 

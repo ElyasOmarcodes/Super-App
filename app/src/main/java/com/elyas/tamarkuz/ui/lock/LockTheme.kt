@@ -21,6 +21,7 @@ enum class LockTheme(
     val base: Color,
 ) {
     TAMARKUZ("تمرکز", "زموږ خپل رنګونه", HeaderStyle.ICON, KeyStyle.GLASS, Color.White, Color.White, Color(0xFF7F52FF)),
+    ONEUI("وان یو آی 9.5", "د سامسونګ د نوي اپلاک په بڼه", HeaderStyle.BIG_CLOCK, KeyStyle.PLAIN, Color.White, Color.White, Color(0xFF5B4B9A)),
     GALAXY("ګلکسي", "د سامسونګ په سټایل", HeaderStyle.BIG_CLOCK, KeyStyle.PLAIN, Color.White, Color(0xFFBFD4FF), Color(0xFF1B2A6B)),
     GLASS("ښیښه", "د ایفون په سټایل", HeaderStyle.THIN_CLOCK, KeyStyle.LETTERS, Color.White, Color.White, Color(0xFF0B5C7A)),
     PIXEL("پکسل", "د ګوګل په سټایل", HeaderStyle.STACKED_CLOCK, KeyStyle.TONAL, Color(0xFF2B1B4D), Color(0xFF6A47B8), Color(0xFFF3EAFF)),

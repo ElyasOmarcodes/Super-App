@@ -62,12 +62,25 @@ class AppBlockerService : AccessibilityService() {
         if (state.relockFor(app).let { it == Relock.NOW || it == Relock.SCREEN_OFF }) cover(app.id, pkg, now)
     }
 
-    /** Looks at what is really on screen, for the moments when no event tells. */
-    private val recheck = Runnable {
-        runCatching {
-            val pkg = rootInActiveWindow?.packageName?.toString() ?: return@runCatching
-            if (pkg != packageName && !isOverlay(pkg)) enforce(pkg)
+    /**
+     * Looks at what is really on screen. Windows announce themselves for many reasons, so an app
+     * only counts as left once another one is seen in its place: a passing window never locks it.
+     */
+    private val recheck = Runnable { runCatching { look() } }
+    private var retries = 0
+
+    private fun look() {
+        val pkg = rootInActiveWindow?.packageName?.toString()
+        if (pkg == packageName) return
+        if (pkg == null || isOverlay(pkg)) {
+            // The shade or the keyboard lies on top; what is under it will show soon.
+            if (retries++ < 20) lookAgain(1_000)
+            return
         }
+        retries = 0
+        enforce(pkg)
+        val settled = session.moved(pkg, SystemClock.elapsedRealtime(), pkg == homePackage, ::relockOf)
+        if (!settled) lookAgain(1_000)
     }
 
     override fun onServiceConnected() {
@@ -103,7 +116,7 @@ class AppBlockerService : AccessibilityService() {
         val newWindow = event.eventType == AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED
         if (pkg == packageName) {
             // Our lock screen lies on top of the locked app; only the app's own main screen counts as going elsewhere.
-            if (newWindow && event.className == MainActivity::class.java.name) session.moved(pkg, SystemClock.elapsedRealtime(), ::relockOf)
+            if (newWindow && event.className == MainActivity::class.java.name) session.moved(pkg, SystemClock.elapsedRealtime(), false, ::relockOf)
             return
         }
         val state = Store.state.value
@@ -123,13 +136,16 @@ class AppBlockerService : AccessibilityService() {
             }
         }
 
-        if (newWindow && !isOverlay(pkg)) enforce(pkg)
+        if (newWindow && !isOverlay(pkg)) {
+            retries = 0
+            lookAgain(400)
+            enforce(pkg)
+        }
     }
 
-    /** Notes that [pkg] is in front and applies its rule. */
+    /** Applies the rule of [pkg], which has come to the front. */
     private fun enforce(pkg: String) {
         val now = SystemClock.elapsedRealtime()
-        session.moved(pkg, now, ::relockOf)
         if (pkg == homePackage) return
         val state = Store.state.value
         val app = state.appFor(pkg) ?: return
@@ -150,17 +166,22 @@ class AppBlockerService : AccessibilityService() {
                     return
                 }
                 if (pkg == lastPkg && now - lastBlockAt < 700) return
-                performGlobalAction(GLOBAL_ACTION_HOME)
                 Store.countBlockedOpen()
-                cover(app.id, pkg, now)
+                cover(app.id, pkg, now, goHome = true)
             }
         }
     }
 
-    private fun cover(appId: String, pkg: String, now: Long) {
+    /** Puts our screen in front; with [goHome] the app itself goes away first, and home is what lies behind. */
+    private fun cover(appId: String, pkg: String, now: Long, goHome: Boolean = false) {
         lastPkg = pkg
         lastBlockAt = now
-        runCatching { startActivity(BlockActivity.intent(this, appId, pkg)) }
+        val screen = BlockActivity.intent(this, appId, pkg)
+        // Started one after the other, so home can never land on top of our screen.
+        if (goHome || BlockActivity.isWindow(screen)) runCatching {
+            startActivity(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_HOME).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_NO_ANIMATION))
+        }
+        runCatching { startActivity(screen) }
     }
 
     private fun lookAgain(delayMs: Long) {

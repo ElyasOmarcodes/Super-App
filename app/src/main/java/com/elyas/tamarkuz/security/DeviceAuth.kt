@@ -7,6 +7,7 @@ import android.content.pm.PackageManager
 import android.hardware.biometrics.BiometricManager
 import android.hardware.biometrics.BiometricManager.Authenticators
 import android.hardware.biometrics.BiometricPrompt
+import android.hardware.fingerprint.FingerprintManager
 import android.os.Build
 import android.os.CancellationSignal
 import android.security.keystore.KeyGenParameterSpec
@@ -130,6 +131,37 @@ object DeviceAuth {
                     onDone(false, message?.toString()?.takeUnless { quiet })
                 }
             })
+            cancel
+        }.getOrNull()
+    }
+
+    /**
+     * Listens for a finger without covering our own window. Android decides whether to add a window:
+     * for sensors under the glass or in the power button it shows its own (FingerprintService,
+     * authenticateWithPrompt), which the caller notices by losing the focus.
+     */
+    @Suppress("DEPRECATION")
+    fun listen(context: Context, onOk: () -> Unit, onHint: (String) -> Unit, onStopped: (String?) -> Unit): CancellationSignal? {
+        val manager = context.getSystemService(FingerprintManager::class.java) ?: return null
+        val cancel = CancellationSignal()
+        return runCatching {
+            if (!manager.isHardwareDetected || !manager.hasEnrolledFingerprints()) return null
+            manager.authenticate(null, cancel, 0, object : FingerprintManager.AuthenticationCallback() {
+                override fun onAuthenticationSucceeded(result: FingerprintManager.AuthenticationResult?) = onOk()
+                override fun onAuthenticationFailed() = onHint("ګوته ونه پېژندل شوه. بیا یې سکن کړئ.")
+                override fun onAuthenticationHelp(code: Int, text: CharSequence?) {
+                    text?.toString()?.takeIf { it.isNotBlank() }?.let(onHint)
+                }
+
+                override fun onAuthenticationError(code: Int, text: CharSequence?) = onStopped(
+                    when (code) {
+                        FingerprintManager.FINGERPRINT_ERROR_CANCELED, FingerprintManager.FINGERPRINT_ERROR_USER_CANCELED -> null
+                        FingerprintManager.FINGERPRINT_ERROR_TIMEOUT -> "ګوته ونه لیدل شوه."
+                        FingerprintManager.FINGERPRINT_ERROR_LOCKOUT -> "ډېرې ناسمې هڅې. لږ وروسته بیا هڅه وکړئ."
+                        else -> text?.toString()
+                    }
+                )
+            }, null)
             cancel
         }.getOrNull()
     }

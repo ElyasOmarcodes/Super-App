@@ -123,40 +123,67 @@ class LockTest {
         assertTrue(context.createDeviceProtectedStorageContext().getSharedPreferences("tamarkuz", 0).getBoolean("in_device_storage", false))
     }
 
-    @Test fun appLockSessions() {
+    @Test fun anAppStaysOpenWhileInUse() {
         val s = LockSession()
         var relock = Relock.NOW
-        fun enter(pkg: String, now: Long): Boolean {
-            s.moved(pkg, now) { relock }
-            return s.isOpen(pkg, now, relock)
-        }
-        assertFalse("locked until its owner is recognised", enter("bank", 0))
-        s.unlock("bank")
-        assertTrue("moving about inside the app", enter("bank", 5_000))
-        enter("home", 6_000)
-        assertFalse("at once", enter("bank", 6_100))
+        val relockOf = { _: String -> relock }
+        fun see(pkg: String, now: Long) = s.moved(pkg, now, pkg == "home", relockOf)
+        fun opens(pkg: String, now: Long) = s.isOpen(pkg, now, relock).also { see(pkg, now) }
 
-        relock = Relock.MIN1
-        s.unlock("bank")
-        enter("home", 10_000)
-        assertTrue("back within the minute", enter("bank", 60_000))
-        enter("home", 100_000)
-        assertFalse("a minute after the last visit", enter("bank", 160_000))
-        s.unlock("bank")
-        s.screenOff(200_000) { relock }
-        assertTrue(enter("bank", 230_000))
-        s.screenOff(300_000) { relock }
-        assertFalse("the dark counts as away", enter("bank", 400_000))
+        assertFalse("locked until its owner is recognised", opens("bank", 0))
+        s.unlock("bank", 1_000)
+        assertFalse("home shows for a moment while the app starts: too early to tell", see("home", 2_000))
+        assertTrue(opens("bank", 2_500))
+        assertTrue("hours of work never lock it", opens("bank", 9_000_000))
+
+        see("camera", 9_100_000)
+        assertTrue("back from taking a picture", opens("bank", 9_160_000))
+        see("camera", 9_200_000)
+        assertFalse("wandered off for good", opens("bank", 9_200_000 + LockSession.HANDOVER_MS))
+
+        s.unlock("bank", 10_000_000)
+        see("bank", 10_001_000)
+        see("home", 10_010_000)
+        assertFalse("closed: asks at once", opens("bank", 10_010_500))
+
+        s.unlock("bank", 10_020_000)
+        assertFalse(see("home", 10_021_000))
+        assertTrue("never came back to it: that was a real leave", see("home", 10_026_000))
+        assertFalse(opens("bank", 10_026_500))
+    }
+
+    @Test fun relockTimeRunsFromClosing() {
+        val s = LockSession()
+        var relock = Relock.MIN1
+        val relockOf = { _: String -> relock }
+        fun see(pkg: String, now: Long) = s.moved(pkg, now, pkg == "home", relockOf)
+        fun opens(pkg: String, now: Long) = s.isOpen(pkg, now, relock).also { see(pkg, now) }
+
+        s.unlock("bank", 0)
+        see("bank", 500)
+        see("home", 600_000)
+        assertTrue("back within the minute", opens("bank", 650_000))
+        see("home", 700_000)
+        assertFalse("a minute after closing", opens("bank", 760_000))
+        s.unlock("bank", 760_000)
+        see("bank", 760_500)
+        see("camera", 800_000)
+        see("home", 810_000)
+        assertTrue("counted from home, not from the camera", opens("bank", 869_000))
+        s.screenOff(900_000, relockOf)
+        assertTrue(opens("bank", 930_000))
+        s.screenOff(1_000_000, relockOf)
+        assertFalse("the dark counts as closed", opens("bank", 1_060_000))
 
         relock = Relock.SCREEN_OFF
-        s.unlock("bank")
-        enter("home", 500_000)
-        assertTrue("hours later, same screen", enter("bank", 9_000_000))
-        enter("home", 9_000_001)
-        s.screenOff(9_000_002) { relock }
-        assertFalse(enter("bank", 9_000_003))
-        s.unlock("notes")
-        assertFalse("one app's key does not open another", enter("bank", 9_000_010))
+        s.unlock("bank", 2_000_000)
+        see("bank", 2_000_500)
+        see("home", 2_100_000)
+        assertTrue("hours later, same screen", opens("bank", 9_000_000))
+        s.screenOff(9_000_002, relockOf)
+        assertFalse(opens("bank", 9_000_003))
+        s.unlock("notes", 9_000_004)
+        assertFalse("one app's key does not open another", s.isOpen("bank", 9_000_010, relock))
     }
 
     @Test fun keysNeverLockTheOwnerOut() {
